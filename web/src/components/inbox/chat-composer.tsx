@@ -11,6 +11,8 @@ import { OnChangePlugin } from "@lexical/react/LexicalOnChangePlugin";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
   $getRoot,
+  $getSelection,
+  $isRangeSelection,
   KEY_ENTER_COMMAND,
   PASTE_COMMAND,
   BLUR_COMMAND,
@@ -20,6 +22,8 @@ import {
   type EditorState,
 } from "lexical";
 import { $convertFromMarkdownString, $convertToMarkdownString } from "@lexical/markdown";
+import { $isHeadingNode } from "@lexical/rich-text";
+import { $isListNode } from "@lexical/list";
 import { EDITOR_NODES, MD_TRANSFORMERS, editorTheme, onEditorError } from "@/components/editor/config";
 import { SelectionToolbar, LinkEditorPlugin } from "@/components/editor/plugins";
 import { cn } from "@/lib/utils";
@@ -84,10 +88,10 @@ function ResetPlugin({ resetKey }: { resetKey: string | number }) {
   return null;
 }
 
-/** Paste: files (a screenshot, a dragged-in copy) become pending attachments via
- *  `onFiles` instead of dumping binary junk into the draft; text/HTML pastes fall
- *  through to Lexical's own rich-paste handling — pasting formatted content and
- *  keeping its structure is a feature. */
+/**
+ * Pasted files, such as a screenshot, become pending attachments through `onFiles`.
+ * Formatted HTML pastes go to Lexical's own rich-paste handling, which keeps their structure.
+ */
 export function PasteFilesPlugin({ onFiles }: { onFiles: (files: File[]) => void }) {
   const [editor] = useLexicalComposerContext();
   useEffect(() => {
@@ -104,6 +108,40 @@ export function PasteFilesPlugin({ onFiles }: { onFiles: (files: File[]) => void
       COMMAND_PRIORITY_HIGH,
     );
   }, [editor, onFiles]);
+  return null;
+}
+
+/**
+ * Lexical makes each line of a plain-text paste a paragraph, which the Markdown export separates with a blank line.
+ * So lines pasted into a paragraph, quote or code block keep their line breaks. VS Code's HTML pastes the same way.
+ */
+export function PastePlainTextPlugin() {
+  const [editor] = useLexicalComposerContext();
+  useEffect(
+    () =>
+      editor.registerCommand(
+        PASTE_COMMAND,
+        (event) => {
+          if (!(event instanceof ClipboardEvent) || !event.clipboardData) return false;
+          const data = event.clipboardData;
+          const types = Array.from(data.types);
+          if (data.files.length || types.includes("application/x-lexical-editor")) return false;
+          if (types.includes("text/html") && !types.includes("vscode-editor-data")) return false;
+          const text = data.getData("text/plain").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+          const selection = $getSelection();
+          // A single line goes through Lexical, which keeps the format of the text around it.
+          if (!text.includes("\n") || !$isRangeSelection(selection)) return false;
+          // Lexical's paste splits a heading or list item at each pasted line.
+          const block = selection.anchor.getNode().getTopLevelElement();
+          if ($isHeadingNode(block) || $isListNode(block)) return false;
+          event.preventDefault();
+          selection.insertRawText(text);
+          return true;
+        },
+        COMMAND_PRIORITY_HIGH,
+      ),
+    [editor],
+  );
   return null;
 }
 
@@ -250,6 +288,7 @@ export function ChatComposer({
           <SubmitPlugin onSubmit={onSubmit} />
           <ResetPlugin resetKey={resetKey} />
           <PasteFilesPlugin onFiles={onFiles} />
+          <PastePlainTextPlugin />
           <BlurPlugin onBlur={onBlur} />
           <EditablePlugin disabled={disabled} />
           <HandlePlugin handle={ref} />
