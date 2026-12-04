@@ -122,7 +122,7 @@ export interface InboundDiscordMessage {
   authorAvatarUrl?: string | null;
   attachments?: DiscordAttachment[];
   embeds?: { title?: string | null; description?: string | null; url?: string | null }[];
-  /** Thread / forum-post title — the content-union fallback body for a title-only starter. */
+  /** Thread or forum-post title. A forum post's ticket is named after it, and a starter without text uses it as its body. */
   threadName?: string | null;
   roleIds?: string[];                                       // §5.10 — wired for the Phase-2 classifier
   memberIsNull?: boolean;
@@ -149,7 +149,8 @@ function composeBody(m: InboundDiscordMessage): string {
   // body renders as separate quote/text blocks everywhere instead of folding into one big blockquote.
   if (text) return extras ? `${normalizeBlockquotes(m.content)}\n\n${extras}` : normalizeBlockquotes(m.content);
   if (extras) return extras;
-  if (m.threadKind === "forum_post" && m.threadName) return m.threadName;
+  // A forum post's starter message has the thread's id.
+  if (m.threadKind === "forum_post" && m.threadName && m.discordMessageId === m.threadId) return m.threadName;
   const embed = (m.embeds ?? []).find((e) => e.title || e.description || e.url);
   if (embed) return embed.title || embed.description || embed.url || "[embed]";
   const atts = m.attachments ?? [];
@@ -215,6 +216,8 @@ export async function handleInboundMessage(
   const result = await ingestInbound({
     tenantId,
     body,
+    // A forum post's title names the ticket that its opening message creates.
+    subject: threadKind === "forum_post" && m.threadName ? m.threadName : undefined,
     authorType: cls.authorType,
     idempotencyKey: `discord:${m.discordMessageId}`,
     channelType: "discord",
@@ -426,12 +429,12 @@ export interface ThreadCreateInput {
 }
 
 /**
- * ThreadCreate (§5.6) — the only reliable source of the forum-starter/ownerId (it's on the thread
- * object, not the first MESSAGE_CREATE). Pre-seats the ticket + seats the owner as the customer. The
- * starter's own MESSAGE_CREATE (dedup'd by its message id) then appends the real message onto the
- * same ticket via the thread upsert. Idempotent on the thread id.
+ * ThreadCreate (§5.6) of a text thread: seats the thread's owner as the customer of a ticket named after the thread.
+ * Its messages then join the same ticket through the thread upsert. Idempotent on the thread id.
  */
 export async function handleThreadCreate(t: ThreadCreateInput): Promise<IngestResult | null> {
+  // A forum post's opening message is its owner's and carries its title, so it opens the ticket itself.
+  if (t.kind === "forum_post") return null;
   if (!t.guildId || !t.ownerId) return null;
   const tenantId = await resolveTenant(t.guildId);
   if (!tenantId) return null;

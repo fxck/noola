@@ -963,10 +963,12 @@ async function fetchMember(guild: Guild, userId: string, rethrowRateLimit = fals
   }
 }
 
-/** A new thread, live or backfilled: seats the owner as the customer of a ticket on the thread. */
+/** A new text thread, live or backfilled: seats the owner as the customer of a ticket on the thread. */
 async function ingestGatewayThreadCreate(thread: ThreadChannel, opts: { backfill?: boolean } = {}): Promise<void> {
   if (thread.ownerId && thread.ownerId === thread.client.user?.id) return;
   const parentIsForum = thread.parent?.type === ChannelType.GuildForum;
+  // A forum post's opening message creates its ticket.
+  if (parentIsForum) return;
   const owner = thread.ownerId ? await fetchMember(thread.guild, thread.ownerId, opts.backfill) : null;
   // A bot-owned thread (our VIP thread-per-message anchor) must not pre-seat a ticket with the
   // bot as the customer — the triggering message's ingest already seated it on this thread id.
@@ -977,7 +979,7 @@ async function ingestGatewayThreadCreate(thread: ThreadChannel, opts: { backfill
     parentId: thread.parentId ?? null,
     ownerId: thread.ownerId ?? null,
     name: thread.name ?? null,
-    kind: parentIsForum ? "forum_post" : "text_thread",
+    kind: "text_thread",
     ownerDisplayName: owner?.displayName ?? null,
     ownerAvatarUrl: owner?.user.displayAvatarURL() ?? null,
   });
