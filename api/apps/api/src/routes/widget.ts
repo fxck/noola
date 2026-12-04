@@ -12,7 +12,7 @@ import {
 } from "@repo/contracts";
 import { randomUUID } from "node:crypto";
 import { tenanted } from "../http/tenant.js";
-import { ingestInbound } from "../ingest.js";
+import { ingestInbound, storeThenFollowUp, type IngestInput } from "../ingest.js";
 import { createAttachment, claimAttachments, attachmentsForTicket, type AttachmentRow } from "../attachments.js";
 import { putBuffer, getObject } from "../storage.js";
 import { indexTicket } from "../search.js";
@@ -295,7 +295,7 @@ export default async function widgetRoutes(app: FastifyInstance): Promise<void> 
     // every later turn onto the same open ticket by contact identity). An attachment-only turn still
     // needs a body — fall back to the filenames so the agent sees what was sent.
     const body = text || files.map((f) => f.filename).join(", ") || "(attachment)";
-    const inbound = await ingestInbound({
+    const ask: IngestInput = {
       tenantId: wk.tenantId,
       body,
       authorType: "customer",
@@ -303,27 +303,23 @@ export default async function widgetRoutes(app: FastifyInstance): Promise<void> 
       externalChannelId: conversationId ?? null,
       subject: body.slice(0, 80),
       identity: { externalId: conversationId ?? null, email: email ?? null, name: identName },
-      // Attachments are stored just below (post-ingest); defer the Discord mirror so it waits for them.
-      deferMirror: files.length > 0,
+      // The follow-up work waits for the hand-off and the attachments, which are stored just below.
+      holdFollowUp: true,
       // Idempotency: a retried turn (same token) is collapsed to one visitor message, not duplicated.
       idempotencyKey: parsed.data.clientMessageId ? `widget:${parsed.data.clientMessageId}` : null,
       // The widget answers its own turns below, and the ambient autoreply answering too would send a second reply.
       skipAutoreply: true,
-    });
+    };
+    const inbound = await ingestInbound(ask);
     // Mute AFTER the message is stored, on the ticket it actually landed on. The old pre-ingest mute keyed
     // on the conversation handle, which on a first-turn escalation matched no ticket yet — the AI stayed
     // on, the next poll read "not escalated", "Talk to a human" came back, and visitors tapped it again.
-    if (escalate || humanRequest) await muteWidgetTicket(wk.tenantId, inbound.ticketId);
-
     // Store + claim any inline files onto the persisted message (first-class attachments the agent
     // console renders natively; the widget re-fetches them via /public/attachment).
-    const attached = files.length ? await persistWidgetAttachments(wk.tenantId, inbound.ticketId, inbound.messageId, files) : [];
-    // Files are on the message now — fire the deferred ops-mirror relay (no-ops if not mirrored).
-    if (files.length) {
-      void import("../discord-mirror.js")
-        .then((mm) => mm.relayTicketMessage(wk.tenantId, inbound.ticketId, inbound.messageId))
-        .catch(() => {});
-    }
+    const attached = await storeThenFollowUp(ask, inbound, async () => {
+      if (escalate || humanRequest) await muteWidgetTicket(wk.tenantId, inbound.ticketId);
+      return files.length ? persistWidgetAttachments(wk.tenantId, inbound.ticketId, inbound.messageId, files) : [];
+    });
     if (inbound.contactId) void bumpContactSeen(wk.tenantId, inbound.contactId); // presence, best-effort
 
     // Escalation: the question is already persisted above (whose_turn='us' → human queue) and the
@@ -428,7 +424,7 @@ export default async function widgetRoutes(app: FastifyInstance): Promise<void> 
 
     // Persist the visitor's message onto the widget ticket (creates/threads by identity), exactly
     // like /public/ask, BEFORE opening the stream — so a mid-stream disconnect never loses the ask.
-    const inbound = await ingestInbound({
+    const ask: IngestInput = {
       tenantId: wk.tenantId,
       body: text,
       authorType: "customer",
@@ -436,27 +432,23 @@ export default async function widgetRoutes(app: FastifyInstance): Promise<void> 
       externalChannelId: conversationId ?? null,
       subject: text.slice(0, 80),
       identity: { externalId: conversationId ?? null, email: email ?? null, name: identName },
-      // Attachments are stored just below (post-ingest); defer the Discord mirror so it waits for them.
-      deferMirror: files.length > 0,
+      // The follow-up work waits for the hand-off and the attachments, which are stored just below.
+      holdFollowUp: true,
       // Idempotency: persist-before-stream means a mid-stream failure + retry could double the ask;
       // the same token collapses it to one message.
       idempotencyKey: parsed.data.clientMessageId ? `widget:${parsed.data.clientMessageId}` : null,
       // The widget answers its own turns below, and the ambient autoreply answering too would send a second reply.
       skipAutoreply: true,
-    });
-    // Hand off AFTER storing, keyed on the ticket the message landed on (see /public/ask).
-    if (humanRequest) await muteWidgetTicket(wk.tenantId, inbound.ticketId);
+    };
+    const inbound = await ingestInbound(ask);
     if (inbound.contactId) void bumpContactSeen(wk.tenantId, inbound.contactId);
 
-    // Store + claim any inline files onto the persisted message — the same first-class attachments the
-    // agent console renders and the visitor re-fetches. This lane carries text+image turns (the widget
-    // streams whenever there's text), so without this the screenshot would be dropped, not just unseen.
-    if (files.length) {
-      await persistWidgetAttachments(wk.tenantId, inbound.ticketId, inbound.messageId, files);
-      void import("../discord-mirror.js")
-        .then((mm) => mm.relayTicketMessage(wk.tenantId, inbound.ticketId, inbound.messageId))
-        .catch(() => {});
-    }
+    // The hand-off goes after storing, on the ticket that holds the message (see /public/ask).
+    // The inline files are then stored on the message, so the console and the visitor both show this lane's screenshots.
+    await storeThenFollowUp(ask, inbound, async () => {
+      if (humanRequest) await muteWidgetTicket(wk.tenantId, inbound.ticketId);
+      if (files.length) await persistWidgetAttachments(wk.tenantId, inbound.ticketId, inbound.messageId, files);
+    });
 
     // Not in AI mode, or the visitor just asked for a human → nothing to stream; the widget falls back
     // to its human-queue rendering (hydrateThread flips to human mode on assistantEnabled=false).

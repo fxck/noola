@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 import { relayPool, withTenant } from "@repo/db";
-import { ingestInbound, type IngestResult } from "./ingest.js";
+import { ingestInbound, storeThenFollowUp, type IngestInput, type IngestResult } from "./ingest.js";
 import { persistBufferAttachments } from "./attachments.js";
 import { renderReplyEmail } from "./emails/reply-email.js";
 import { prodSecret } from "./prod-secret.js";
@@ -267,43 +267,39 @@ function buildRawSnapshot(
   return Object.keys(raw).length ? raw : null;
 }
 
-/** Post-ingest finish for an inbound email: persist attachments onto the message and stamp the
- *  cc list into the message meta (both best-effort — a hiccup never loses the ticket). */
-async function finishInboundEmail(result: IngestResult, m: InboundEmail, quoted?: string | null): Promise<void> {
-  if (m.attachments?.length) {
-    await persistBufferAttachments(result.tenantId, result.ticketId, result.messageId, m.attachments.slice(0, 10))
-      .catch(() => {});
-  }
-  if (m.cc?.length) {
-    await withTenant(result.tenantId, async (c) => {
-      await c.query(
-        `UPDATE messages SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('cc', $2::jsonb) WHERE id = $1`,
-        [result.messageId, JSON.stringify(m.cc!.slice(0, 10))],
-      );
-    }).catch(() => {});
-  }
-  // Stamp the stripped quote + a raw snapshot (original text / HTML / headers) onto the message meta
-  // so a "view original" dialog can show exactly what arrived. Best-effort, capped, one merge.
-  const extra: Record<string, unknown> = {};
-  if (quoted) extra.quoted = quoted.slice(0, 100_000);
-  const raw = buildRawSnapshot(m, quoted ?? null);
-  if (raw) extra.raw = raw;
-  if (Object.keys(extra).length) {
-    await withTenant(result.tenantId, async (c) => {
-      await c.query(
-        `UPDATE messages SET meta = COALESCE(meta, '{}'::jsonb) || $2::jsonb WHERE id = $1`,
-        [result.messageId, JSON.stringify(extra)],
-      );
-    }).catch(() => {});
-  }
-  // Ingest deferred the Discord ops-mirror relay when this email had attachments (deferMirror), so the
-  // mirror waits for the files. Now that they're persisted, fire the relay — it no-ops if the ticket
-  // isn't mirrored. No attachments → ingest already relayed inline, so we skip here.
-  if (m.attachments?.length && !result.spam) {
-    void import("./discord-mirror.js")
-      .then((mm) => mm.relayTicketMessage(result.tenantId, result.ticketId, result.messageId))
-      .catch(() => {});
-  }
+/**
+ * Stores an inbound email's attachments, cc list and quote on its message, then starts the follow-up work.
+ * Each step is best-effort, so a failure never loses the ticket.
+ */
+async function finishInboundEmail(input: IngestInput, result: IngestResult, m: InboundEmail, quoted?: string | null): Promise<void> {
+  await storeThenFollowUp(input, result, async () => {
+    if (m.attachments?.length) {
+      await persistBufferAttachments(result.tenantId, result.ticketId, result.messageId, m.attachments.slice(0, 10))
+        .catch(() => {});
+    }
+    if (m.cc?.length) {
+      await withTenant(result.tenantId, async (c) => {
+        await c.query(
+          `UPDATE messages SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('cc', $2::jsonb) WHERE id = $1`,
+          [result.messageId, JSON.stringify(m.cc!.slice(0, 10))],
+        );
+      }).catch(() => {});
+    }
+    // The stripped quote and a raw snapshot (original text, HTML and headers) go on the message meta.
+    // A "view original" dialog then shows exactly what arrived.
+    const extra: Record<string, unknown> = {};
+    if (quoted) extra.quoted = quoted.slice(0, 100_000);
+    const raw = buildRawSnapshot(m, quoted ?? null);
+    if (raw) extra.raw = raw;
+    if (Object.keys(extra).length) {
+      await withTenant(result.tenantId, async (c) => {
+        await c.query(
+          `UPDATE messages SET meta = COALESCE(meta, '{}'::jsonb) || $2::jsonb WHERE id = $1`,
+          [result.messageId, JSON.stringify(extra)],
+        );
+      }).catch(() => {});
+    }
+  });
 }
 
 /**
@@ -357,7 +353,7 @@ export async function handleInboundEmail(
       return true;
     }).catch(() => false);
     if (exists) {
-      const result = await ingestInbound({
+      const input: IngestInput = {
         tenantId,
         ticketId: routeTicketId,
         body,
@@ -367,10 +363,11 @@ export async function handleInboundEmail(
         channelType: "email",
         externalChannelId: m.from.toLowerCase(),
         identity: { email: m.from.toLowerCase(), name: m.fromName ?? null },
-        deferMirror: !!m.attachments?.length,
+        holdFollowUp: true,
         meta: { to: parsed.base },
-      });
-      if (!result.replay) await finishInboundEmail(result, m, quoted);
+      };
+      const result = await ingestInbound(input);
+      if (!result.replay) await finishInboundEmail(input, result, m, quoted);
       return result;
     }
   }
@@ -380,7 +377,7 @@ export async function handleInboundEmail(
     ? null
     : await screenEmail(tenantId, { fromName: m.fromName ?? "", fromAddress: m.from.toLowerCase(), subject: m.subject ?? "", body });
   const spam = check?.mark ?? null;
-  const result = await ingestInbound({
+  const input: IngestInput = {
     tenantId,
     body,
     authorType: "customer",
@@ -390,11 +387,12 @@ export async function handleInboundEmail(
     externalChannelId: m.from.toLowerCase(),
     // The From address is both the reply target and the cross-channel identity (email unifies).
     identity: { email: m.from.toLowerCase(), name: m.fromName ?? null },
-    deferMirror: !!m.attachments?.length,
+    holdFollowUp: true,
     meta: { to: parsed.base },
     spam,
     spamCheck: check ? check.verdict?.kind ?? "failed" : null,
-  });
+  };
+  const result = await ingestInbound(input);
   if (check && !result.replay) {
     await recordSpamCheckTrace({
       tenantId, ticketId: result.ticketId, messageId: result.messageId, email: check.email, answer: check.answer,
@@ -404,7 +402,7 @@ export async function handleInboundEmail(
   }
   if (spam && result.ticketCreated && spam.kind === "spam") await blockRepeatSender(tenantId, "email", m.from.toLowerCase()).catch(() => {});
   // A replayed (idempotency-deduped) message already carried its files/cc/quote the first time.
-  if (!result.replay) await finishInboundEmail(result, m, quoted);
+  if (!result.replay) await finishInboundEmail(input, result, m, quoted);
   // Broadcast lazy-promotion FALLBACK: only for a `+b.` reply whose recipient had NO eager conversation
   // (pre-0117 sends). The reply materialized a ticket via contact-threading above; tag it with the
   // broadcast it answered. Post-0117 sends resolve to their eager ticket and returned earlier.

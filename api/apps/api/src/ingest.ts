@@ -58,11 +58,8 @@ export interface IngestInput {
   /** §5.3 — suppress the post-commit ambient autoreply dispatch (used by /ask + thread pre-seat so
    *  ingesting a question doesn't also fire ambient autoreply on the same turn). */
   skipAutoreply?: boolean;
-  /** Suppress the in-ingest Discord ops-mirror relay so the CALLER can fire it after it has persisted
-   *  this message's attachments (attachments are stored post-ingest — an auto-relay here would mirror
-   *  the message before its files exist). The caller must call relayTicketMessage() itself once the
-   *  attachments are on the message. Only set by paths that attach files (email/widget inbound). */
-  deferMirror?: boolean;
+  /** Leaves followUpIngest() to the caller, which runs it once the message's attachments are stored. */
+  holdFollowUp?: boolean;
   /** Stored on the new message, e.g. the support address an inbound e-mail was sent to. */
   meta?: Record<string, unknown>;
   /** The spam check's verdict, which hides a ticket that this message creates. */
@@ -381,8 +378,43 @@ export async function ingestInbound(input: IngestInput): Promise<IngestResult> {
     };
   });
 
+  if (!input.holdFollowUp) followUpIngest(input, result);
+  return result;
+}
+
+// A stalled upload must not hold up the routing, autoreply and mirror of a message.
+const STORE_DEADLINE_MS = 60_000;
+
+/**
+ * Runs `store`, then the follow-up work of a message held with `holdFollowUp`.
+ * The follow-up also runs when storing fails or takes longer than the deadline.
+ */
+export async function storeThenFollowUp<T>(
+  input: IngestInput, result: IngestResult, store: () => Promise<T>, deadlineMs = STORE_DEADLINE_MS,
+): Promise<T> {
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    followUpIngest(input, result);
+  };
+  const timer = setTimeout(start, deadlineMs);
+  timer.unref?.();
+  try {
+    return await store();
+  } finally {
+    clearTimeout(timer);
+    start();
+  }
+}
+
+/**
+ * Starts the work that follows a stored message: autoreply, webhooks, automations, the Discord relay, sentiment, language and topic.
+ * A caller that set `holdFollowUp` runs it once the message's attachments are stored.
+ */
+export function followUpIngest(input: IngestInput, result: IngestResult): void {
   // A customer message on a spam ticket stays hidden: no autoreply, webhook, automation, mirror post or AI labels.
-  if (result.spam && input.authorType === "customer") return result;
+  if (result.spam && input.authorType === "customer") return;
 
   // Autoreply evaluation — post-commit, fire-and-forget, off unless the tenant opted
   // in. Only fresh inbound customer messages are candidates; agent messages (incl.
@@ -456,7 +488,7 @@ export async function ingestInbound(input: IngestInput): Promise<IngestResult> {
   // into its forum post (two-way timeline mirror). Discord-origin tickets are skipped (the team is
   // already there), and origin 'discord_mirror' (a promoted reply) never echoes back into the post
   // it came from. Best-effort, off the ingest path — no-ops instantly when the ticket isn't mirrored.
-  if (!result.replay && !input.deferMirror && input.origin !== "discord_mirror" && result.channelType !== "discord") {
+  if (!result.replay && input.origin !== "discord_mirror" && result.channelType !== "discord") {
     void import("./discord-mirror.js")
       .then((m) => m.relayTicketMessage(result.tenantId, result.ticketId, result.messageId))
       .catch((e) => { try { console.warn(`[discord-mirror] relay hook failed: ${(e as Error)?.message ?? String(e)}`); } catch { /* noop */ } });
@@ -492,6 +524,4 @@ export async function ingestInbound(input: IngestInput): Promise<IngestResult> {
       .then((m) => m.assignTicketTopic(result.tenantId, result.ticketId, result.subject, result.body))
       .catch(() => {});
   }
-
-  return result;
 }

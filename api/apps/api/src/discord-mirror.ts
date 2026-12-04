@@ -274,6 +274,9 @@ export interface MirrorRef {
   guild_id: string;
   forum_channel_id: string;
   post_thread_id: string;
+  /** The message that the post was started from, and the attachments of it that the post carried. */
+  seed_message_id?: string | null;
+  seed_attachment_ids?: string[] | null;
 }
 
 /** The mirror row for a ticket (null when not mirrored / still pending). */
@@ -351,7 +354,8 @@ export async function mirrorTicket(tenantId: string, ticketId: string, binding: 
 
   // Attach that seeding message's files to the initial forum post, so a ticket opened with a
   // screenshot shows it on Discord from the start (not just in later replies).
-  const seed = latest ? await loadMirrorFiles(tenantId, latest.id) : { files: [], dropped: 0 };
+  const seedRows = latest ? await attachmentStorageForMessage(tenantId, latest.id).catch(() => []) : [];
+  const seed = await loadFiles(seedRows);
   const seedQuote = latest?.body ? fitQuote(latest.body, seed.files) : null;
   const created = await tp
     .createForumPost(
@@ -365,8 +369,8 @@ export async function mirrorTicket(tenantId: string, ticketId: string, binding: 
     return null;
   }
   await relayPool.query(
-    "UPDATE ticket_mirror SET post_thread_id = $3 WHERE tenant_id = $1 AND ticket_id = $2",
-    [tenantId, ticketId, created.threadId],
+    "UPDATE ticket_mirror SET post_thread_id = $3, seed_message_id = $4, seed_attachment_ids = $5 WHERE tenant_id = $1 AND ticket_id = $2",
+    [tenantId, ticketId, created.threadId, latest?.id ?? null, seedRows.map((r) => r.id)],
   );
   return getTicketMirror(tenantId, ticketId);
 }
@@ -666,6 +670,7 @@ export async function deliverRelayRow(row: RelayRow): Promise<DeliverResult> {
   if (row.kind === "message") {
     const messageId = String(row.payload.messageId ?? "");
     if (!messageId) return { ok: false, retriable: false, error: "missing messageId" };
+    if (messageId === mirror.seed_message_id) return deliverSeedFiles(tp, mirror, row.tenant_id, messageId, relayNonce(row.id));
     return deliverMessageRelay(tp, mirror, row.tenant_id, row.ticket_id, messageId, relayNonce(row.id));
   }
   if (row.kind === "note") return deliverNoteRelay(tp, mirror, row);
@@ -674,6 +679,22 @@ export async function deliverRelayRow(row: RelayRow): Promise<DeliverResult> {
     return deliverReactRelay(tp, String(row.payload.threadId ?? ""), String(row.payload.discordMessageId ?? ""), String(row.payload.emoji ?? ""), row.payload.remove === true);
   }
   return { ok: false, retriable: false, error: `unknown relay kind ${(row as RelayRow).kind}` };
+}
+
+/** Posts the files of the post's opening message that were stored after the post, which already shows the message. */
+async function deliverSeedFiles(tp: MirrorTransport, mirror: MirrorRef, tenantId: string, messageId: string, nonce: string): Promise<DeliverResult> {
+  const seeded = new Set(mirror.seed_attachment_ids ?? []);
+  const later = (await attachmentStorageForMessage(tenantId, messageId).catch(() => [])).filter((a) => !seeded.has(a.id));
+  if (!later.length) return { ok: true, retriable: false, error: "the post was started from this message" };
+  const loaded = await loadFiles(later);
+  try {
+    const posted = await tp.postToThread(
+      mirror.post_thread_id, `${MIRROR_DIVIDER}\n📎 **More files from the opening message**${droppedNote(loaded.dropped)}`, loaded.files, undefined, { nonce },
+    );
+    return posted ? { ok: true, retriable: false } : { ok: false, retriable: true, error: "thread unreachable" };
+  } catch (e) {
+    return { ok: false, retriable: true, error: (e as Error)?.message ?? String(e) };
+  }
 }
 
 async function deliverMessageRelay(
