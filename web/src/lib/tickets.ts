@@ -20,6 +20,8 @@ export interface Ticket {
   tags: string[];
   created_at: string;
   updated_at: string;
+  /** The full-precision time that an inbox list pages by. */
+  cursor_at?: string;
   closed_at?: string | null;
   first_response_at?: string | null;
   /** Tenant-defined ticket type (taxonomy), or null. */
@@ -104,6 +106,24 @@ export interface UnreadCounts {
 
 export async function fetchUnreadCounts(): Promise<UnreadCounts> {
   return api<UnreadCounts>("/tickets/unread-counts");
+}
+
+export interface TicketTotals {
+  /** Conversations per inbox lane, counted up to 10,000. */
+  counts: Record<ViewKey, number>;
+  /** The Spam lane split by kind. */
+  spamKinds: Record<SpamKind, number>;
+  /** Per team id, the conversations in that team's lane. */
+  teams: Record<string, number>;
+}
+
+export async function fetchTicketTotals(): Promise<TicketTotals> {
+  return api<TicketTotals>("/tickets/totals");
+}
+
+/** A count for a badge, with anything above 9,999 shown as "9999+". */
+export function formatCount(n: number): string {
+  return n > 9999 ? "9999+" : String(n);
 }
 
 /** Mark a ticket read for the current agent (on open). Best-effort. */
@@ -291,20 +311,21 @@ export type ViewKey = "all" | "needs_reply" | "approval" | "unassigned" | "my" |
 
 // ---- Fetchers (tenant is server-authoritative from the session token) ------
 
-export async function fetchOpenTickets(): Promise<Ticket[]> {
-  return (await api<{ tickets: Ticket[] }>("/tickets?view=all")).tickets;
-}
-export async function fetchClosedTickets(): Promise<Ticket[]> {
-  return (await api<{ tickets: Ticket[] }>("/tickets?view=closed")).tickets;
-}
-/** The spam-hidden tickets — the low-traffic review lane. Same list endpoint, view=spam. */
-export async function fetchSpamTickets(): Promise<Ticket[]> {
-  return (await api<{ tickets: Ticket[] }>("/tickets?view=spam")).tickets;
-}
-/** The Outbound lane (0117): conversations WE opened (broadcast recipients / one-to-one) that the
- *  contact hasn't replied to yet — kept out of the active queues, openable here. view=outbound. */
-export async function fetchOutboundTickets(): Promise<Ticket[]> {
-  return (await api<{ tickets: Ticket[] }>("/tickets?view=outbound")).tickets;
+/** The lists that the inbox loads: open tickets (every open lane filters it), Closed, Spam and Outbound. */
+export type TicketList = "all" | "closed" | "spam" | "outbound";
+
+export const LIST_PAGE_SIZE = 100;
+// The server's largest page, which a reload of a long list asks for.
+export const LIST_MAX_SIZE = 1000;
+
+/** `size` rows of a list, newest first, starting after the `after` row when given. */
+export async function fetchTicketList(list: TicketList, page: { size?: number; after?: Ticket } = {}): Promise<Ticket[]> {
+  const p = new URLSearchParams({ view: list, size: String(page.size ?? LIST_PAGE_SIZE) });
+  if (page.after) {
+    p.set("before", page.after.cursor_at ?? page.after.updated_at);
+    p.set("beforeId", page.after.id);
+  }
+  return (await api<{ tickets: Ticket[] }>(`/tickets?${p.toString()}`)).tickets;
 }
 export async function fetchUsers(): Promise<AgentUser[]> {
   return (await api<{ users: AgentUser[] }>("/users")).users;

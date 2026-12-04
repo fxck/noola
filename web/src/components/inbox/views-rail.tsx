@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Inbox, CornerUpLeft, ListChecks, CircleDashed, UserCheck, CheckCircle2, ShieldBan, Megaphone, type LucideIcon } from "lucide-react";
-import { type ViewKey, avatarHue } from "@/lib/tickets";
+import { type ViewKey, avatarHue, formatCount } from "@/lib/tickets";
 import type { Team } from "@/lib/teams";
 import { cn } from "@/lib/utils";
 
@@ -89,7 +89,7 @@ function ViewItem({
           title={`${unread} unread`}
           aria-label={`${unread} unread`}
         >
-          {unread}
+          {formatCount(unread)}
         </span>
       ) : (
         count > 0 && (
@@ -99,7 +99,7 @@ function ViewItem({
               emphasize ? "font-medium text-warning" : "text-muted-foreground",
             )}
           >
-            {count}
+            {formatCount(count)}
           </span>
         )
       )}

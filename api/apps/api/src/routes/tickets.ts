@@ -5,11 +5,12 @@ import { MergeTicketInput, SnoozeTicketInput, LinkTicketInput, AssignInput, Tick
 import { markConversationSpam, unmarkConversationSpam } from "../spam.js";
 import { listParticipants, addParticipant, removeParticipant } from "../participants.js";
 import { tenanted } from "../http/tenant.js";
+import { isUuid } from "../subscription-topics.js";
 import { getSlaPolicy, computeSla, type TicketSla } from "../sla.js";
 import {
   listTickets, queryTickets, getTicketDetail, getReplyChannels, patchTicket, listUsers, assignTicket, setTicketTeam, setTicketStatus,
-  snoozeTicket, mergeTicket, TICKET_PRIORITIES, viewFilter, tableFilter,
-  type View, type TicketQuery, type TicketPriority, type TicketRow, type TicketFilter,
+  snoozeTicket, mergeTicket, TICKET_PRIORITIES, viewFilter, tableFilter, laneTotals,
+  type ListCursor, type View, type TicketQuery, type TicketPriority, type TicketRow, type TicketFilter,
 } from "../tickets.js";
 import { markTicketRead, markTicketsRead, unreadCounts, unreadTicketIds } from "../reads.js";
 import { listTeams } from "../teams.js";
@@ -48,6 +49,17 @@ function inboxLaneFilter(view: View, userId: string, teamId?: string): TicketFil
   return all && { ...all, where: `${all.where} AND t.whose_turn = 'us'` };
 }
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** The page that a list request asks for, or null when its parameters are malformed. */
+function listPage(q: Record<string, string | undefined>): { size?: number; before?: ListCursor } | null {
+  const size = q.size === undefined ? undefined : Number(q.size);
+  if (size !== undefined && !Number.isFinite(size)) return null;
+  if (q.before === undefined && q.beforeId === undefined) return { size };
+  if (!q.before || !ISO_TIME.test(q.before) || Number.isNaN(Date.parse(q.before)) || !isUuid(q.beforeId)) return null;
+  return { size, before: { updatedAt: q.before, id: q.beforeId! } };
+}
+
 /** Narrows the Spam lane to one kind. A spam mark without a kind is spam. */
 function withSpamKind(filter: TicketFilter | null, kind: "spam" | "outreach" | undefined): TicketFilter | null {
   if (!filter || !kind) return filter;
@@ -58,14 +70,16 @@ function withSpamKind(filter: TicketFilter | null, kind: "spam" | "outreach" | u
 // related links, thread summarize / draft-article, detail, patch (priority/tags/type), the agent
 // picker, assign, close/reopen (with survey + knowledge-index side effects), and the message thread.
 export default async function ticketRoutes(app: FastifyInstance): Promise<void> {
-  // Inbox listing with Views (?view=my|unassigned|needs_reply|closed|all, default open) OR the deep
-  // ticketing table (?status/priority/tag/channel/q/sort/limit/offset → { tickets, total, ... }).
-  app.get("/tickets", tenanted(async (tenantId, req) => {
+  // Inbox listing with Views (?view=my|unassigned|needs_reply|closed|all, default open, paged by ?size/before/beforeId) OR
+  // the deep ticketing table (?status/priority/tag/channel/q/sort/limit/offset → { tickets, total, ... }).
+  app.get("/tickets", tenanted(async (tenantId, req, reply) => {
     const q = (req.query as Record<string, string | undefined>) ?? {};
     const richKeys = ["table", "status", "priority", "tag", "channel", "teamId", "q", "sort", "sortDir", "limit", "offset"];
     const isTable = richKeys.some((k) => q[k] !== undefined);
     if (!isTable) {
-      return { tickets: await withSla(tenantId, await listTickets(tenantId, (q.view as View) ?? "all", q.assigneeId)) };
+      const page = listPage(q);
+      if (!page) return reply.code(400).send({ error: "size must be a number, and before a time with a beforeId" });
+      return { tickets: await withSla(tenantId, await listTickets(tenantId, (q.view as View) ?? "all", q.assigneeId, page)) };
     }
     const num = (v: string | undefined) => (v !== undefined && v !== "" && !Number.isNaN(Number(v)) ? Number(v) : undefined);
     const query: TicketQuery = {
@@ -107,6 +121,23 @@ export default async function ticketRoutes(app: FastifyInstance): Promise<void> 
       unreadCounts(tenantId, userId, Object.fromEntries(teams.map((t) => [t.id, inboxLaneFilter("all", userId, t.id)]))),
     ]);
     return { counts, teams: teamCounts };
+  }));
+
+  // Conversations per inbox lane, per kind of spam and per team lane, for the sidebar.
+  app.get("/tickets/totals", tenanted(async (tenantId, req, reply) => {
+    const userId = req.session?.userId;
+    if (!userId) return reply.code(400).send({ error: "missing tenant" });
+    const lane = (view: View) => inboxLaneFilter(view, userId);
+    const teams = await listTeams(tenantId);
+    const [counts, spamKinds, teamCounts] = await Promise.all([
+      laneTotals(tenantId, {
+        all: lane("all"), needs_reply: lane("needs_reply"), approval: lane("approval"), unassigned: lane("unassigned"),
+        my: lane("my"), closed: lane("closed"), spam: lane("spam"), outbound: lane("outbound"),
+      }),
+      laneTotals(tenantId, { spam: withSpamKind(lane("spam"), "spam"), outreach: withSpamKind(lane("spam"), "outreach") }),
+      laneTotals(tenantId, Object.fromEntries(teams.map((t) => [t.id, inboxLaneFilter("all", userId, t.id)]))),
+    ]);
+    return { counts, spamKinds, teams: teamCounts };
   }));
 
   app.post("/tickets/:id/read", tenanted(async (tenantId, req, reply) => {
