@@ -153,25 +153,71 @@ export function viewFilter(view: View, assigneeId?: string, teamId?: string): Ti
   return { where, params };
 }
 
-/** Inbox listing filtered by View. Tenant-scoped by RLS. */
+const LIST_PAGE_SIZE = 100;
+// A reload asks for every row that the inbox has loaded so far, up to this many.
+const LIST_MAX_SIZE = 1000;
+
+/** The last row of the previous page, its time as the row's `cursor_at`. */
+export interface ListCursor {
+  updatedAt: string;
+  id: string;
+}
+
+/** Inbox listing filtered by View, newest first, one page at a time. Tenant-scoped by RLS. */
 export async function listTickets(
   tenantId: string,
   view: View,
   assigneeId?: string,
+  page: { size?: number; before?: ListCursor } = {},
 ): Promise<TicketRow[]> {
   const filter = viewFilter(view, assigneeId);
   if (!filter) return [];
+  const size = Math.min(Math.max(Math.trunc(page.size ?? LIST_PAGE_SIZE), 1), LIST_MAX_SIZE);
+  const params = [...filter.params];
+  let where = filter.where;
+  if (page.before) {
+    params.push(page.before.updatedAt, page.before.id);
+    where += ` AND (t.updated_at, t.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
+  }
   return withTenant(tenantId, async (c) => {
     const r = await c.query(
-      `SELECT ${TICKET_COLS}
+      // A JSON `updated_at` keeps only milliseconds, so `cursor_at` carries the full time for the next page.
+      `SELECT ${TICKET_COLS},
+              to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
          FROM tickets t
          LEFT JOIN users u ON u.tenant_id = t.tenant_id AND u.id = t.assignee_id
          LEFT JOIN contacts co ON co.tenant_id = t.tenant_id AND co.id = t.contact_id
-         ${filter.where}
-        ORDER BY t.updated_at DESC LIMIT 100`,
-      filter.params,
+         ${where}
+        ORDER BY t.updated_at DESC, t.id DESC LIMIT ${size}`,
+      params,
     );
     return r.rows as TicketRow[];
+  });
+}
+
+// The inbox shows a larger lane as "9999+".
+const LANE_TOTAL_CAP = 10_000;
+
+/** Tickets in each lane, counted up to `cap`. */
+export async function laneTotals<K extends string>(
+  tenantId: string,
+  filters: Record<K, TicketFilter | null>,
+  cap = LANE_TOTAL_CAP,
+): Promise<Record<K, number>> {
+  return withTenant(tenantId, async (c) => {
+    const out = {} as Record<K, number>;
+    for (const [key, filter] of Object.entries(filters) as Array<[K, TicketFilter | null]>) {
+      if (!filter) {
+        out[key] = 0;
+        continue;
+      }
+      const r = await c.query(
+        `SELECT count(*)::int AS n FROM (SELECT 1 FROM tickets t ${filter.where} LIMIT ${Math.trunc(cap)}) capped`,
+        filter.params,
+      );
+      out[key] = r.rows[0].n as number;
+    }
+    return out;
   });
 }
 

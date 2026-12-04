@@ -7,10 +7,12 @@ import {
   type ViewKey,
   type AgentUser,
   type SpamKind,
-  fetchOpenTickets,
-  fetchOutboundTickets,
-  fetchClosedTickets,
-  fetchSpamTickets,
+  type TicketList,
+  type TicketTotals,
+  fetchTicketList,
+  fetchTicketTotals,
+  LIST_PAGE_SIZE,
+  LIST_MAX_SIZE,
   fetchUsers,
   searchTickets,
   filterByView,
@@ -22,6 +24,7 @@ import {
   markTicketRead,
   markAllTicketsRead,
   bulkTickets,
+  formatCount,
 } from "@/lib/tickets";
 import { toast } from "@/components/ui/toaster";
 import { type Team, fetchTeams } from "@/lib/teams";
@@ -121,6 +124,13 @@ export function InboxPage() {
   const [closed, setClosed] = useState<Ticket[]>([]);
   const [spam, setSpam] = useState<Ticket[]>([]);
   const [outbound, setOutbound] = useState<Ticket[]>([]);
+  const [totals, setTotals] = useState<TicketTotals | null>(null);
+  // Lists whose last page came back short, so nothing more is loaded for them.
+  const [exhausted, setExhausted] = useState<ReadonlySet<TicketList>>(() => new Set());
+  const [moreLoading, setMoreLoading] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  // Counts the reloads that replaced the lists, so a page fetched before one is dropped.
+  const listGenerationRef = useRef(0);
   const [users, setUsers] = useState<AgentUser[]>([]);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -159,6 +169,16 @@ export function InboxPage() {
   const unreadSeqRef = useRef(0);
   const unreadIdsRef = useRef(unreadIds);
   const spamRef = useRef(spam);
+  const totalsSeqRef = useRef(0);
+  // Best-effort, so a failed fetch keeps the previous numbers.
+  function refreshTotals() {
+    const seq = ++totalsSeqRef.current;
+    void fetchTicketTotals()
+      .then((r) => {
+        if (seq === totalsSeqRef.current) setTotals(r);
+      })
+      .catch(() => {});
+  }
   // Best-effort, so a failed fetch keeps the previous numbers.
   function refreshUnreadCounts() {
     const seq = ++unreadSeqRef.current;
@@ -202,18 +222,30 @@ export function InboxPage() {
     setLoading(true);
     setError(false);
     try {
+      // A reload keeps as many rows as were loaded, so a scrolled list doesn't jump back to one page.
+      const sizes = {
+        all: reloadSize(open?.length ?? 0),
+        closed: reloadSize(closed.length),
+        spam: reloadSize(spam.length),
+        outbound: reloadSize(outbound.length),
+      };
       const [o, c, s, ob, u] = await Promise.all([
-        fetchOpenTickets(),
-        fetchClosedTickets(),
-        fetchSpamTickets(),
-        fetchOutboundTickets(),
+        fetchTicketList("all", { size: sizes.all }),
+        fetchTicketList("closed", { size: sizes.closed }),
+        fetchTicketList("spam", { size: sizes.spam }),
+        fetchTicketList("outbound", { size: sizes.outbound }),
         fetchUsers(),
       ]);
+      listGenerationRef.current++;
       setOpen(o);
       setClosed(c);
       setSpam(s);
       setOutbound(ob);
       setUsers(u);
+      const got: Record<TicketList, number> = { all: o.length, closed: c.length, spam: s.length, outbound: ob.length };
+      setExhausted(new Set((Object.keys(sizes) as TicketList[]).filter((l) => got[l] < sizes[l])));
+      setMoreFailed(false);
+      refreshTotals();
       // Unread set is best-effort — never fail the inbox load over it.
       void fetchUnreadTicketIds()
         .then((ids) => setUnreadIds(new Set(ids)))
@@ -325,25 +357,28 @@ export function InboxPage() {
   const myId = user?.id ?? "";
   const { items: queueItems } = useQueue();
   const approvalIds = useMemo(() => new Set(queueItems.map((i) => i.ticket_id)), [queueItems]);
+  // The server's totals cover rows past the loaded pages. Until they are fetched, the counts come from the loaded rows.
   const counts = useMemo(
-    () => viewCounts(open ?? [], closed, myId, approvalIds, spam, outbound),
-    [open, closed, spam, outbound, myId, approvalIds],
+    () => totals?.counts ?? viewCounts(open ?? [], closed, myId, approvalIds, spam, outbound),
+    [totals, open, closed, spam, outbound, myId, approvalIds],
   );
   const searchMode = query.trim().length > 0;
   const [sort, setSort] = useState<SortKey>("recent");
   const [spamFilter, setSpamFilter] = useState<SpamKind | "all">("all");
   const spamKindCounts = useMemo(() => {
+    if (totals) return totals.spamKinds;
     const out: Record<SpamKind, number> = { spam: 0, outreach: 0 };
     for (const t of spam) out[spamKindOf(t)]++;
     return out;
-  }, [spam]);
+  }, [totals, spam]);
   const filteringSpam = !searchMode && !teamId && view === "spam" && spamFilter !== "all";
-  // Live open-ticket count per team lane, straight from the fetched rows.
+  // Open conversations per team lane. Until the totals are fetched, the counts come from the loaded rows.
   const teamCounts = useMemo(() => {
+    if (totals) return totals.teams;
     const out: Record<string, number> = {};
     for (const t of open ?? []) if (t.team_id) out[t.team_id] = (out[t.team_id] ?? 0) + 1;
     return out;
-  }, [open]);
+  }, [totals, open]);
   const activeTeam = useMemo(
     () => (teamId ? (teams.find((t) => t.id === teamId) ?? null) : null),
     [teamId, teams],
@@ -356,12 +391,57 @@ export function InboxPage() {
     return sortTickets(filteringSpam ? rows.filter((t) => spamKindOf(t) === spamFilter) : rows, sort);
   }, [searchMode, searchResults, activeTeam, view, open, closed, spam, outbound, myId, sort, filteringSpam, spamFilter]);
 
+  // Every open lane, team lanes included, filters the open list, so it is the list to load more of.
+  const pagedList: TicketList | null = searchMode
+    ? null
+    : !activeTeam && (view === "closed" || view === "spam" || view === "outbound")
+      ? view
+      : "all";
+  const rowsOf = (l: TicketList): Ticket[] =>
+    l === "closed" ? closed : l === "spam" ? spam : l === "outbound" ? outbound : (open ?? []);
+  const laneTotal = !totals
+    ? 0
+    : activeTeam
+      ? (totals.teams[activeTeam.id] ?? 0)
+      : filteringSpam
+        ? totals.spamKinds[spamFilter as SpamKind]
+        : totals.counts[view];
+  // The lane's own total stops a short lane from loading the whole open list. If the total is stale, a short page ends the loading.
+  const hasMore = pagedList !== null && !exhausted.has(pagedList) && list.length < laneTotal;
+
+  async function loadMore() {
+    if (!pagedList || moreLoading || moreFailed) return;
+    const l = pagedList;
+    const rows = rowsOf(l);
+    const last = rows[rows.length - 1];
+    if (!last) return;
+    const generation = listGenerationRef.current;
+    setMoreLoading(true);
+    try {
+      const page = await fetchTicketList(l, { after: last });
+      // If a reload replaced the lists meanwhile, this page could leave a gap.
+      if (generation !== listGenerationRef.current) return;
+      const append = (prev: Ticket[] | null) => {
+        const seen = new Set((prev ?? []).map((t) => t.id));
+        return [...(prev ?? []), ...page.filter((t) => !seen.has(t.id))];
+      };
+      if (l === "closed") setClosed(append);
+      else if (l === "spam") setSpam(append);
+      else if (l === "outbound") setOutbound(append);
+      else setOpen(append);
+      if (page.length < LIST_PAGE_SIZE) setExhausted((prev) => new Set(prev).add(l));
+    } catch {
+      setMoreFailed(true);
+    } finally {
+      setMoreLoading(false);
+    }
+  }
+
   const listed = useMemo(
     () => [...(open ?? []), ...closed, ...spam, ...outbound, ...(searchResults ?? [])].find((t) => t.id === selectedId) ?? null,
     [open, closed, spam, outbound, searchResults, selectedId],
   );
-  // A conversation can sit outside every loaded lane — the lists are capped at 100 rows server-side,
-  // so a link to an older closed ticket used to open an empty reading pane. Fetch that one by id.
+  // A linked conversation can be past the loaded pages of every list, so it is fetched by id.
   const [linkedTicket, setLinkedTicket] = useState<Ticket | null>(null);
   useEffect(() => {
     if (!selectedId || listed || open === null) return;
@@ -663,8 +743,8 @@ export function InboxPage() {
                 onValueChange={setSpamFilter}
                 options={[
                   { value: "all", label: "All" },
-                  { value: "spam", label: "Spam", badge: spamKindCounts.spam },
-                  { value: "outreach", label: "Outreach", badge: spamKindCounts.outreach },
+                  { value: "spam", label: "Spam", badge: formatCount(spamKindCounts.spam) },
+                  { value: "outreach", label: "Outreach", badge: formatCount(spamKindCounts.outreach) },
                 ]}
               />
             </div>
@@ -684,7 +764,7 @@ export function InboxPage() {
               <div className="grid h-full place-items-center py-10">
                 <Spinner />
               </div>
-            ) : list.length === 0 ? (
+            ) : list.length === 0 && !hasMore ? (
               query.trim() ? (
                 <EmptyState
                   icon={Search}
@@ -730,6 +810,20 @@ export function InboxPage() {
                     />
                   </li>
                 ))}
+                {hasMore &&
+                  (moreFailed ? (
+                    <li className="flex justify-center py-3">
+                      <button
+                        type="button"
+                        onClick={() => setMoreFailed(false)}
+                        className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                      >
+                        Couldn't load more conversations. Try again
+                      </button>
+                    </li>
+                  ) : (
+                    <LoadMoreRow onVisible={() => void loadMore()} loading={moreLoading} />
+                  ))}
               </ul>
             )}
           </div>
@@ -771,5 +865,30 @@ export function InboxPage() {
         </div>
       </div>
     </>
+  );
+}
+
+function reloadSize(loaded: number): number {
+  return Math.min(Math.max(loaded, LIST_PAGE_SIZE), LIST_MAX_SIZE);
+}
+
+/** The row under a list that loads the next page once it scrolls into view. */
+function LoadMoreRow({ onVisible, loading }: { onVisible: () => void; loading: boolean }) {
+  const ref = useRef<HTMLLIElement>(null);
+  const onVisibleRef = useRef(onVisible);
+  onVisibleRef.current = onVisible;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || loading) return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) onVisibleRef.current();
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loading]);
+  return (
+    <li ref={ref} className="flex justify-center py-3" aria-busy={loading}>
+      {loading && <Spinner />}
+    </li>
   );
 }

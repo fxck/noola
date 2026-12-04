@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import pg from "pg";
 import { appPool, relayPool } from "@repo/db";
 import { ingestInbound } from "../src/ingest.js";
-import { listTickets, assignTicket, setTicketStatus, setTicketSpam, listUsers, type View } from "../src/tickets.js";
+import { listTickets, laneTotals, viewFilter, assignTicket, setTicketStatus, setTicketSpam, listUsers, type View } from "../src/tickets.js";
 import { unreadTicketIds } from "../src/reads.js";
 import ticketRoutes from "../src/routes/tickets.js";
 
@@ -16,11 +16,11 @@ const TESTCO_U2 = "c0000000-0000-0000-0000-000000000002"; // Tom
 const GLOBEX_U = "b0000000-0000-0000-0000-000000000001"; // Mia
 
 let failures = 0;
-function check(name: string, cond: boolean) {
+function check(name: string, cond: boolean, detail?: unknown) {
   if (cond) console.log(`  PASS  ${name}`);
   else {
     failures++;
-    console.error(`  FAIL  ${name}`);
+    console.error(`  FAIL  ${name}${detail === undefined ? "" : ` (${JSON.stringify(detail)})`}`);
   }
 }
 
@@ -170,6 +170,49 @@ async function main() {
   check("read-all in Spam with the Outreach filter marks only outreach", eq(await spamRead(), ["OPTEST-V7"]), await spamRead());
   await readAll({ scope: "view", view: "spam", spamKind: "spam" });
   check("read-all in Spam with the Spam filter marks the spam, a mark without a kind included", eq(await spamRead(), ["OPTEST-V5", "OPTEST-V7", "OPTEST-V8"]), await spamRead());
+
+  // 9 — the inbox lists page by the last row, and the sidebar totals count every row of a lane
+  const paged: Record<string, string> = {};
+  const stamps = ["00.123456", "00.123100", "00.122000", "00.121000", "00.120000"];
+  for (const [i, stamp] of stamps.entries()) {
+    const id = await mk(`OPTEST-P${i + 1}`);
+    paged[id] = `OPTEST-P${i + 1}`;
+    await setTicketStatus(A, id, "closed");
+    // Two rows share a millisecond, which is all the precision that a JSON `updated_at` keeps.
+    await superPool.query(`UPDATE tickets SET updated_at = '2099-01-01T00:00:${stamp}Z' WHERE id = $1`, [id]);
+  }
+  type Row = { id: string; cursor_at: string };
+  const pageOf = async (query: string) => {
+    const res = await app.inject({ method: "GET", url: `/tickets?view=closed&${query}` });
+    return { status: res.statusCode, rows: res.statusCode === 200 ? (res.json().tickets as Row[]) : [] };
+  };
+  const walked: string[] = [];
+  let cursor = "";
+  for (let i = 0; i < 5; i++) {
+    const { rows } = await pageOf(`size=1${cursor}`);
+    if (!rows[0]) break;
+    walked.push(paged[rows[0].id] ?? rows[0].id);
+    cursor = `&before=${encodeURIComponent(rows[0].cursor_at)}&beforeId=${rows[0].id}`;
+  }
+  check("paging one row at a time walks every closed row once, across a shared millisecond", eq([...walked].sort(), Object.values(paged).sort()), walked);
+  const firstTwo = await pageOf("size=2");
+  check("a page holds the asked number of rows", firstTwo.rows.length === 2);
+  check("a page without a size holds up to 100 rows", (await pageOf("")).rows.length <= 100);
+  check("a cursor that is not an ISO time is refused", (await pageOf(`before=2026&beforeId=${v1}`)).status === 400);
+  check("a cursor without an id is refused", (await pageOf("before=2099-01-01T00:00:00.000Z")).status === 400);
+  check("a size that is not a number is refused", (await pageOf("size=lots")).status === 400);
+
+  const sqlCount = async (where: string) => (await superPool.query(`SELECT count(*)::int AS n FROM tickets t WHERE t.tenant_id = $1 AND ${where}`, [A])).rows[0].n as number;
+  const totals = (await app.inject({ method: "GET", url: "/tickets/totals" })).json() as {
+    counts: Record<string, number>; spamKinds: Record<string, number>; teams: Record<string, number>;
+  };
+  check("the Closed total counts every closed row", totals.counts.closed === await sqlCount("t.status = 'closed' AND t.spam_at IS NULL AND NOT t.outbound_pending"), totals.counts);
+  check("the Spam total counts every spam row", totals.counts.spam === await sqlCount("t.spam_at IS NOT NULL AND NOT t.outbound_pending"), totals.counts);
+  check("the spam kinds split the Spam total, a mark without a kind counting as spam",
+    totals.spamKinds.outreach === await sqlCount("t.spam_at IS NOT NULL AND NOT t.outbound_pending AND t.spam_kind = 'outreach'")
+      && totals.spamKinds.spam + totals.spamKinds.outreach === totals.counts.spam, totals.spamKinds);
+  check("a team lane is counted", Object.values(totals.teams).every((n) => typeof n === "number"));
+  check("a lane is counted up to the cap", eq(await laneTotals(A, { closed: viewFilter("closed") }, 3), { closed: 3 }));
   await app.close();
 
   await clean();
