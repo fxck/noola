@@ -155,15 +155,24 @@ async function main() {
     check("attachment-only message → ticket created", att !== null && !att.replay);
     const emb = await handleInboundMessage(thread({ threadId: "disctest-thread-emb", authorId: "cust-b", discordMessageId: "disctest-emb-1", content: "", embeds: [{ title: "DISCTEST embed title", description: null, url: null }] }));
     check("embed-only message → ticket created", emb !== null);
-    const forum = await handleInboundMessage(thread({ threadId: "disctest-thread-forum", authorId: "cust-c", discordMessageId: "disctest-forum-1", content: "", threadKind: "forum_post", threadName: "DISCTEST forum starter", parentId: PARENT_BOUND }));
+    const forum = await handleInboundMessage(thread({ threadId: "disctest-thread-forum", authorId: "cust-c", discordMessageId: "disctest-thread-forum", content: "", threadKind: "forum_post", threadName: "DISCTEST forum starter", parentId: PARENT_BOUND }));
     check("forum-title-only starter → ticket created", forum !== null);
+    const image = await handleInboundMessage(thread({ threadId: "disctest-thread-forum", authorId: "cust-c", discordMessageId: "disctest-forum-2", content: "", threadKind: "forum_post", threadName: "DISCTEST forum starter", parentId: PARENT_BOUND, attachments: [{ url: "disctest-cdn/later.png", filename: "later.png", contentType: "image/png", size: 10 }] }));
+    check("an image-only reply in a forum post is not given the title", image?.body === "[image]", image?.body);
+    const titled = await handleInboundMessage(thread({ threadId: "disctest-thread-titled", authorId: "cust-t", discordMessageId: "disctest-titled-1", content: "DISCTEST opening line\nmore", threadKind: "forum_post", threadName: "DISCTEST forum title", parentId: PARENT_BOUND }));
+    check("a forum post's title is its ticket's subject", titled?.subject === "DISCTEST forum title", titled?.subject);
   }
 
-  // 6 — handleThreadCreate seats the owner on a pre-created ticket
+  // 6 - handleThreadCreate seats the owner of a text thread on a pre-created ticket. A forum post waits for its opening message.
   {
+    const forumPost = await handleThreadCreate({
+      guildId: GUILD_A, threadId: "disctest-thread-forum-seed", parentId: PARENT_BOUND, ownerId: "owner-1",
+      name: "DISCTEST forum title", kind: "forum_post", ownerDisplayName: "Owner One",
+    });
+    check("a new forum post stores no title message", forumPost === null);
     const r = await handleThreadCreate({
       guildId: GUILD_A, threadId: "disctest-thread-seed", parentId: PARENT_BOUND, ownerId: "owner-1",
-      name: "DISCTEST seeded thread", kind: "forum_post", ownerDisplayName: "Owner One",
+      name: "DISCTEST seeded thread", kind: "text_thread", ownerDisplayName: "Owner One",
     });
     check("handleThreadCreate seats a ticket", r !== null);
     await withTenant(A, async (c) => {
