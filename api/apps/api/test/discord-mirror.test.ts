@@ -11,7 +11,7 @@ import {
 import { drainDiscordRelay } from "../src/discord-relay-outbox.js";
 import { markConversationSpam, unmarkConversationSpam } from "../src/spam.js";
 import type { MirrorTransport } from "../src/discord-gateway.js";
-import { ingestInbound } from "../src/ingest.js";
+import { followUpIngest, ingestInbound, storeThenFollowUp, type IngestInput } from "../src/ingest.js";
 import { persistBufferAttachments } from "../src/attachments.js";
 import { splitForDiscord } from "../src/channels/format.js";
 import { handleMessageEmbeds } from "../src/discord.js";
@@ -259,27 +259,83 @@ async function main() {
   check("the attachment carries the whole message", hugeFiles.some((f) => f.name === "message.txt" && f.data.toString("utf8").includes("MIRTEST huge end")), hugeFiles.map((f) => f.name));
 
   // ── D2b: a message's attachments are uploaded into the thread, not dropped ───
-  // deferMirror mimics the real callers (widget/email): the mirror relay waits until attachments are
-  // persisted, so it forwards the file instead of racing ahead of it (the in-ingest auto-relay would
-  // otherwise fire before persistBufferAttachments below).
+  // The widget and e-mail callers hold the follow-up work, the relay included, until the attachments are stored.
+  const relayRows = async (messageId: string) =>
+    (await superPool.query("SELECT count(*)::int AS n FROM discord_relay_outbox WHERE dedupe_key = $1", [`message:${messageId}`])).rows[0].n as number;
   calls.length = 0;
-  const withFile = await ingestInbound({
+  const fileInput: IngestInput = {
     tenantId: A, body: "MIRTEST message with a screenshot", authorType: "customer",
     channelType: "widget", externalChannelId: "mirtest-w-auto",
     identity: { externalId: "mirtest-c-auto", name: "Mir Tester auto" },
-    idempotencyKey: "mirtest:auto:file", ticketId: t1, skipAutoreply: true, deferMirror: true,
-  });
+    idempotencyKey: "mirtest:auto:file", ticketId: t1, skipAutoreply: true, holdFollowUp: true,
+  };
+  const withFile = await ingestInbound(fileInput);
+  await sleep(300);
+  check("a held message is not relayed before its follow-up runs", (await relayRows(withFile.messageId)) === 0);
   const stored = await persistBufferAttachments(A, t1, withFile.messageId, [
     { filename: "shot.png", contentType: "image/png", data: Buffer.from("MIRTEST-fake-png-bytes") },
   ]);
   check("attachment persisted for the message", stored === 1);
-  await relayTicketMessage(A, t1, withFile.messageId);
+  followUpIngest(fileInput, withFile);
+  for (let i = 0; i < 50 && (await relayRows(withFile.messageId)) === 0; i++) await sleep(100);
+  check("the follow-up relays the held message", (await relayRows(withFile.messageId)) === 1);
   await drainDiscordRelay();
   const fileCall = calls.find((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST message with a screenshot"));
   const relayedFiles = fileCall?.args[2] as { name: string; data: Buffer }[] | undefined;
-  check("deferMirror suppresses the in-ingest auto-relay (single post)", calls.filter((c) => c.fn === "postToThread").length === 1);
+  check("the held message is posted once", calls.filter((c) => c.fn === "postToThread").length === 1);
   check("attachment forwarded to Discord as a file", !!relayedFiles && relayedFiles.length === 1);
   check("forwarded file keeps its name + bytes", relayedFiles?.[0]?.name === "shot.png" && relayedFiles?.[0]?.data?.byteLength === Buffer.from("MIRTEST-fake-png-bytes").byteLength);
+
+  // A stalled upload holds the follow-up only until the deadline.
+  const stalledInput: IngestInput = { ...fileInput, body: "MIRTEST message with a stalled upload", idempotencyKey: "mirtest:auto:stalled" };
+  const stalled = await ingestInbound(stalledInput);
+  void storeThenFollowUp(stalledInput, stalled, () => new Promise<never>(() => {}), 200);
+  for (let i = 0; i < 50 && (await relayRows(stalled.messageId)) === 0; i++) await sleep(100);
+  check("a stalled upload still lets the follow-up run after the deadline", (await relayRows(stalled.messageId)) === 1);
+  await drainDiscordRelay();
+
+  // A post started from a message never gets that message again, whichever of the two runs first.
+  calls.length = 0;
+  const seedInput: IngestInput = {
+    tenantId: A, body: "MIRTEST opening message with a signature", authorType: "customer",
+    channelType: "widget", externalChannelId: "mirtest-w-seed",
+    identity: { externalId: "mirtest-c-seed", name: "Mir Tester seed" },
+    idempotencyKey: "mirtest:seed:1", skipAutoreply: true, holdFollowUp: true,
+  };
+  const seeded = await ingestInbound(seedInput);
+  await persistBufferAttachments(A, seeded.ticketId, seeded.messageId, [
+    { filename: "signature.asc", contentType: "application/pgp-signature", data: Buffer.from("MIRTEST-signature") },
+  ]);
+  const seedMirror = (await pushTicketToDiscord(A, seeded.ticketId)).mirror;
+  const seedPost = calls.find((c) => c.fn === "createForumPost" && String(c.args[2]).includes("MIRTEST opening message"));
+  check("the post is started from the opening message, with its file", ((seedPost?.args[4] ?? []) as { name: string }[]).some((f) => f.name === "signature.asc"));
+  check("the post remembers that message", seedMirror?.seed_message_id === seeded.messageId, seedMirror?.seed_message_id);
+  await relayTicketMessage(A, seeded.ticketId, seeded.messageId);
+  await drainDiscordRelay();
+  check("the opening message is not posted into its own post again", !calls.some((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST opening message")));
+  const seedRow = (await superPool.query("SELECT status FROM discord_relay_outbox WHERE dedupe_key = $1", [`message:${seeded.messageId}`])).rows[0];
+  check("its relay is finished, not retried", seedRow?.status === "delivered", seedRow);
+  followUpIngest(seedInput, seeded);
+
+  // A file of the opening message that was stored after the post still reaches Discord, without the text again.
+  calls.length = 0;
+  const lateInput: IngestInput = {
+    tenantId: A, body: "MIRTEST opening message with a late file", authorType: "customer",
+    channelType: "widget", externalChannelId: "mirtest-w-late",
+    identity: { externalId: "mirtest-c-late", name: "Mir Tester late" },
+    idempotencyKey: "mirtest:late:1", skipAutoreply: true, holdFollowUp: true,
+  };
+  const late = await ingestInbound(lateInput);
+  await persistBufferAttachments(A, late.ticketId, late.messageId, [{ filename: "first.png", contentType: "image/png", data: Buffer.from("MIRTEST-first") }]);
+  await pushTicketToDiscord(A, late.ticketId);
+  await persistBufferAttachments(A, late.ticketId, late.messageId, [{ filename: "second.png", contentType: "image/png", data: Buffer.from("MIRTEST-second") }]);
+  await relayTicketMessage(A, late.ticketId, late.messageId);
+  await drainDiscordRelay();
+  const lateCalls = calls.filter((c) => c.fn === "postToThread");
+  const lateFiles = (lateCalls[0]?.args[2] ?? []) as { name: string }[];
+  check("only the file stored after the post is posted", lateCalls.length === 1 && lateFiles.length === 1 && lateFiles[0].name === "second.png", lateFiles.map((f) => f.name));
+  check("and not the message text again", !String(lateCalls[0]?.args[1]).includes("MIRTEST opening message with a late file"));
+  followUpIngest(lateInput, late);
 
   // ── D3: responder message → internal note ──────────────────────────────────
   const thread1 = m1!.post_thread_id;
