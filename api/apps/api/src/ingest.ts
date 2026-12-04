@@ -344,6 +344,8 @@ export async function ingestInbound(input: IngestInput): Promise<IngestResult> {
     }
 
     // transactional outbox — same txn as the write; the relay publishes later.
+    const sent = input.meta?.translation as { agentFacing?: string; text?: string } | undefined;
+    const customerBody = sent?.agentFacing === "body" ? sent.text : undefined;
     const envelope = {
       id: messageId,
       type: EVENT_TYPES.messageCreated,
@@ -355,6 +357,8 @@ export async function ingestInbound(input: IngestInput): Promise<IngestResult> {
         ticketId,
         subject,
         body: input.body,
+        // The translation that a reply was sent in, which the edge shows in the customer's widget.
+        ...(customerBody ? { customerBody } : {}),
         authorType: input.authorType,
         // Carried so the edge can fan a widget-channel reply out to the customer's public
         // widget socket (widget:<externalChannelId>) — real-time messenger, no polling.
@@ -408,6 +412,14 @@ export async function storeThenFollowUp<T>(
   }
 }
 
+// How long the automations and the Discord relay wait for a customer message's translation.
+const LANGUAGE_WAIT_MS = 30_000;
+
+/** The subject of a ticket that the message opened, when the subject is more than the message's own start. */
+function openingSubject(result: IngestResult): string | null {
+  return result.ticketCreated && result.subject && !result.body.startsWith(result.subject) ? result.subject : null;
+}
+
 /**
  * Starts the work that follows a stored message: autoreply, webhooks, automations, the Discord relay, sentiment, language and topic.
  * A caller that set `holdFollowUp` runs it once the message's attachments are stored.
@@ -457,13 +469,26 @@ export function followUpIngest(input: IngestInput, result: IngestResult): void {
   // from routing_rules), which first-match-assign via the strategy-aware `assign` action + `stop`.
   // The old bespoke applyRouting hook was retired — there is no separate routing dispatch here.
 
+  // A customer message's language is named, and the message translated, before the automations and the Discord relay run.
+  // They then see the translation, and the wait is capped, so a slow model only delays them.
+  const languageDone: Promise<unknown> =
+    !result.replay && input.authorType === "customer"
+      ? Promise.race([
+          import("./translate.js")
+            .then((m) => m.processInboundLanguage(result.tenantId, result.ticketId, result.messageId, result.body, openingSubject(result)))
+            .catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, LANGUAGE_WAIT_MS).unref?.()),
+        ])
+      : Promise.resolve();
+
   // Automations (Agent Studio) — post-commit, fire-and-forget, same discipline as autoreply
   // and webhooks. A fresh inbound (never a replay) fires the trigger events the rules engine
   // matches on. origin:'automation' is skipped so an automation's OWN reply can't re-trigger
   // the engine (no cascade). ticket.created fires when this ingest opened a new ticket;
   // message.received fires for customer messages only (agent replies never re-trigger).
   if (!result.replay && input.origin !== "automation") {
-    void import("./automations.js")
+    void languageDone
+      .then(() => import("./automations.js"))
       .then((m) => {
         const seed = {
           ticketId: result.ticketId,
@@ -489,7 +514,8 @@ export function followUpIngest(input: IngestInput, result: IngestResult): void {
   // already there), and origin 'discord_mirror' (a promoted reply) never echoes back into the post
   // it came from. Best-effort, off the ingest path — no-ops instantly when the ticket isn't mirrored.
   if (!result.replay && input.origin !== "discord_mirror" && result.channelType !== "discord") {
-    void import("./discord-mirror.js")
+    void languageDone
+      .then(() => import("./discord-mirror.js"))
       .then((m) => m.relayTicketMessage(result.tenantId, result.ticketId, result.messageId))
       .catch((e) => { try { console.warn(`[discord-mirror] relay hook failed: ${(e as Error)?.message ?? String(e)}`); } catch { /* noop */ } });
   }
@@ -499,16 +525,6 @@ export function followUpIngest(input: IngestInput, result: IngestResult): void {
   if (!result.replay && input.authorType === "customer") {
     void import("./sentiment.js")
       .then((m) => m.updateTicketSentiment(result.tenantId, result.ticketId, result.body))
-      .catch(() => {});
-  }
-
-  // Language: detect + stamp the ticket's locale from each inbound customer message (fill-once), and
-  // — when auto-translate is on and the customer's language differs from the workspace's — translate
-  // the message for the agent onto the message meta. Best-effort, off the ingest path; replays skip
-  // (the row already carries its locale/translation).
-  if (!result.replay && input.authorType === "customer") {
-    void import("./translate.js")
-      .then((m) => m.processInboundLanguage(result.tenantId, result.ticketId, result.messageId, result.body))
       .catch(() => {});
   }
 

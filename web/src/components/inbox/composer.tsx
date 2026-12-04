@@ -20,6 +20,7 @@ import {
   Phone,
   Send,
   Clock,
+  Languages,
 } from "lucide-react";
 import {
   type Ticket,
@@ -29,6 +30,8 @@ import {
   type Attachment,
   type ReplyChannels,
   type CancelledReply,
+  type Message,
+  fetchReplyLanguage,
   sendReply,
   suggestReply,
   uploadAttachment,
@@ -46,7 +49,7 @@ import { Menu, MenuItem } from "@/components/ui/menu";
 import { Spinner } from "@/components/ui/spinner";
 import { useRealtime } from "@/lib/realtime-context";
 import { usePreferences } from "@/lib/preferences";
-import { formatDelay } from "@/lib/settings";
+import { formatDelay, localeName } from "@/lib/settings";
 import { useNerdMode } from "@/lib/nerd-mode";
 import { NerdStats, ScoreBar, CopyId, fmtMs, fmtScore, fmtTokens, type StatRow } from "@/components/live/nerd-stats";
 import { cn } from "@/lib/utils";
@@ -89,6 +92,7 @@ export function Composer({
   defaultCc,
   sendDelay,
   pending,
+  lastCustomerMessage,
   onSent,
   onMutated,
   onNoteAdded,
@@ -103,6 +107,8 @@ export function Composer({
   /** The workspace's send delay in seconds. Above 0, Send becomes a split button. */
   sendDelay: number;
   pending: QueueItem | null;
+  /** The reply language follows the customer's latest message, so a change to it refetches the language. */
+  lastCustomerMessage: Message | null;
   onSent: () => void;
   onMutated: () => void;
   onNoteAdded: () => void;
@@ -139,6 +145,9 @@ export function Composer({
   // set when the agent picks another channel the contact is reachable on. Reset per ticket.
   const [channel, setChannel] = useState<string | null>(null);
   const [channelOpen, setChannelOpen] = useState(false);
+  // The language that a reply is translated into, and whether the human agent chose to send this reply as written.
+  const [replyLanguage, setReplyLanguage] = useState<string | null>(null);
+  const [sendAsWritten, setSendAsWritten] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [citations, setCitations] = useState<Citation[] | null>(null);
   const [copilotNote, setCopilotNote] = useState<string | null>(null);
@@ -204,8 +213,9 @@ export function Composer({
         setCc((prev) => [...prev, ...reply.cc.filter((addr) => !prev.includes(addr))]);
         setCcOpen(true);
       }
-      // A draft in progress keeps the channel the agent picked for it.
+      // A draft in progress keeps the channel and translation choice made for it.
       if (!hadDraft && reply.channel) setChannel(reply.channel);
+      if (!hadDraft && reply.translate === false) setSendAsWritten(true);
       setMode("reply");
       // The reply editor isn't mounted until a switch from note mode commits.
       requestAnimationFrame(() => replyRef.current?.setMarkdown(draft));
@@ -228,6 +238,8 @@ export function Composer({
     setAttachments([]);
     setChannel(null);
     setChannelOpen(false);
+    setReplyLanguage(null);
+    setSendAsWritten(false);
     setCc(defaultCc ?? []);
     setCcOpen(false);
     setCcInput("");
@@ -244,6 +256,18 @@ export function Composer({
     if (defaultCc && defaultCc.length > 0) setCcOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticket.id, (defaultCc ?? []).join(",")]);
+
+  // The language is named after the message is stored, so its arrival refetches too.
+  const languageKey = lastCustomerMessage ? `${lastCustomerMessage.id}:${lastCustomerMessage.meta?.language ?? ""}` : "";
+  useEffect(() => {
+    let cancelled = false;
+    fetchReplyLanguage(ticket.id)
+      .then((l) => !cancelled && setReplyLanguage(l))
+      .catch(() => !cancelled && setReplyLanguage(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [ticket.id, languageKey]);
 
   // The reply's effective channel + the picker's options. `activeChannel` defaults to the ticket's
   // current channel until the agent picks another; the picker only appears when the contact is
@@ -431,8 +455,10 @@ export function Composer({
       const clientMessageId = crypto.randomUUID();
       try {
         const emailCc = activeChannel === "email" ? cc : undefined;
-        const result = await sendReply(ticket.id, text, attachments.map((a) => a.id), activeChannel, emailCc, clientMessageId, sendNow);
+        const translate = replyLanguage && sendAsWritten ? false : undefined;
+        const result = await sendReply(ticket.id, text, attachments.map((a) => a.id), activeChannel, emailCc, clientMessageId, sendNow, translate);
         setBody("");
+        setSendAsWritten(false);
         setReplyReset((n) => n + 1);
         setAttachments([]);
         clearPreviews();
@@ -709,6 +735,24 @@ export function Composer({
 
         {/* nerd: the retrieval + model instrumentation behind the draft */}
         {nerd && sug && <SuggestionStats sug={sug} onDismiss={() => setSug(null)} />}
+
+        {/* A suggested-reply edit is sent through the approval queue, which takes no translate choice. */}
+        {mode === "reply" && replyLanguage && !editingPending && (
+          <p className="flex items-center justify-end gap-1.5 px-1 text-xs text-muted-foreground">
+            <Languages className="size-3.5 shrink-0" />
+            <span>{sendAsWritten ? "Will be sent as written" : `Will be sent in ${localeName(replyLanguage)}`}</span>
+            <span aria-hidden>·</span>
+            <button
+              type="button"
+              onClick={() => setSendAsWritten((v) => !v)}
+              disabled={sending}
+              className="font-medium text-foreground underline-offset-2 hover:underline disabled:opacity-50"
+              title={sendAsWritten ? `Translate this reply into ${localeName(replyLanguage)}` : "Send this reply without translating it"}
+            >
+              {sendAsWritten ? "Translate" : "Send as written"}
+            </button>
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">

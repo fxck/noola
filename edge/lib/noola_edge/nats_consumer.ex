@@ -82,9 +82,10 @@ defmodule NoolaEdge.NatsConsumer do
   defp maybe_relay_widget(%{"data" => %{"channelType" => "widget", "authorType" => "agent"} = data}) do
     case data["externalChannelId"] do
       cid when is_binary(cid) and cid != "" ->
+        # A translated reply carries the text the customer got as customerBody.
         NoolaEdgeWeb.Endpoint.broadcast("widget:" <> cid, "message", %{
           "id" => data["messageId"],
-          "body" => data["body"]
+          "body" => data["customerBody"] || data["body"]
         })
 
       _ ->

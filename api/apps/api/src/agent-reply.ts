@@ -1,7 +1,7 @@
 import { withTenant } from "@repo/db";
 import { ingestInbound } from "./ingest.js";
 import { getChannelDriver } from "./channels/registry.js";
-import { translateOutboundReply, stampOutboundTranslation } from "./translate.js";
+import { translateOutboundReply } from "./translate.js";
 import { claimAttachments } from "./attachments.js";
 import { getObject } from "./storage.js";
 import { notifyContactByEmailIfAway, type MailAttachment } from "./email.js";
@@ -14,6 +14,8 @@ export interface AgentReplyRequest {
   cc?: string[];
   idempotencyKey?: string | null;
   author: { userId: string | null; name: string | null; email: string | null };
+  /** False sends the reply as written, even when it would be translated into the customer's language. */
+  translate?: boolean;
 }
 
 export interface AgentReplyResult {
@@ -28,11 +30,23 @@ interface Log {
   warn: (obj: unknown, msg?: string) => void;
 }
 
+async function replyExists(tenantId: string, idempotencyKey: string): Promise<boolean> {
+  const r = await withTenant(tenantId, (c) => c.query("SELECT 1 FROM messages WHERE idempotency_key = $1", [idempotencyKey]));
+  return (r.rowCount ?? 0) > 0;
+}
+
 /** Records an agent's reply on the ticket and sends it to the customer's channel. The reply route and the scheduled-reply worker share it. */
 export async function sendAgentReply(tenantId: string, r: AgentReplyRequest, log: Log): Promise<AgentReplyResult> {
+  // The translation is stored with the reply, so the widget and its live update show the customer the translated text.
+  // A repeated send is answered from the stored reply below, so it isn't translated again.
+  const repeated = r.idempotencyKey ? await replyExists(tenantId, r.idempotencyKey) : false;
+  const { dispatchBody, meta } = repeated
+    ? { dispatchBody: r.body, meta: null }
+    : await translateOutboundReply(tenantId, r.ticketId, r.body, { translate: r.translate });
   const result = await ingestInbound({
     tenantId,
     body: r.body,
+    meta: meta ?? undefined,
     authorType: "agent",
     ticketId: r.ticketId,
     authorId: r.author.userId,
@@ -61,13 +75,6 @@ export async function sendAgentReply(tenantId: string, r: AgentReplyRequest, log
   // the claimed files' storage info so an email reply can carry them as real attachments.
   const claimed = await claimAttachments(tenantId, result.ticketId, result.messageId, r.attachmentIds ?? [])
     .catch((err) => { log.warn({ err, ticketId: r.ticketId }, "attachment claim failed"); return []; });
-
-  // Auto-translation (Wave 4): when the ticket is in another language and auto-translate is on, the
-  // customer receives the reply in THEIR language while the stored message keeps the agent's words.
-  // `dispatchBody` is what the channel sends; `meta` (when set) is stamped on the agent message so
-  // the thread shows a "sent in X" note. A no-op (dispatchBody === body, meta null) otherwise.
-  const { dispatchBody, meta } = await translateOutboundReply(tenantId, result.ticketId, r.body);
-  if (meta) void stampOutboundTranslation(tenantId, result.messageId, meta);
 
   // Dispatch the agent reply back to the ticket's origin channel through the channel registry —
   // one uniform seam for discord/email/slack/telegram/whatsapp. Channels with no outbound driver

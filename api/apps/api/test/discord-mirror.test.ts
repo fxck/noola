@@ -205,8 +205,12 @@ async function main() {
 
   // ── D1: manual push ignores the filter ─────────────────────────────────────
   const t2 = await mintTicket("manual", "normal");
+  // A reply stored before the post exists, such as while the post waits for a translation, is queued once the post is made.
+  const early = await ingestInbound({ tenantId: A, body: "MIRTEST reply before the post", authorType: "agent", ticketId: t2, idempotencyKey: "mirtest:manual:early" });
   const pushed = await pushTicketToDiscord(A, t2);
   check("manual push mirrors regardless of filter", !!pushed.mirror);
+  const earlyRows = await superPool.query("SELECT count(*)::int AS n FROM discord_relay_outbox WHERE dedupe_key = $1", [`message:${early.messageId}`]);
+  check("a reply stored before the post is relayed into it", earlyRows.rows[0].n === 1, earlyRows.rows[0]);
   const pushedAgain = await pushTicketToDiscord(A, t2);
   check("manual push idempotent", pushedAgain.mirror?.post_thread_id === pushed.mirror?.post_thread_id);
 
@@ -234,6 +238,34 @@ async function main() {
   // Readability: the relayed body is blockquoted (each line "> "-prefixed) and preceded by a divider,
   // so consecutive mirrored messages read as distinct blocks instead of one wall of text.
   check("relayed body is blockquoted + divided", calls.some((c) => c.fn === "postToThread" && String(c.args[1]).includes("──────────") && String(c.args[1]).includes("> MIRTEST console agent reply")));
+
+  // A translated customer message shows the translation with the original attached, and a translated reply the reverse.
+  calls.length = 0;
+  const foreign = await ingestInbound({
+    tenantId: A, body: "MIRTEST Hallo, mein Konto ist gesperrt", authorType: "customer", ticketId: t1, idempotencyKey: "mirtest:auto:de", skipAutoreply: true,
+    meta: { language: "de", translation: { text: "MIRTEST Hello, my account is locked", from: "de", to: "en", agentFacing: "text" } },
+  });
+  const sentDe = await ingestInbound({
+    tenantId: A, body: "MIRTEST We unlocked it", authorType: "agent", ticketId: t1, idempotencyKey: "mirtest:auto:de-reply",
+    meta: { translation: { text: "MIRTEST Wir haben es entsperrt", from: "en", to: "de", agentFacing: "body" } },
+  });
+  const failedDe = await ingestInbound({
+    tenantId: A, body: "MIRTEST Noch eine Frage zum Konto", authorType: "customer", ticketId: t1, idempotencyKey: "mirtest:auto:de-failed", skipAutoreply: true,
+    meta: { language: "de", translationFailed: "de" },
+  });
+  for (const m of [foreign, sentDe, failedDe]) await relayTicketMessage(A, t1, m.messageId);
+  await drainDiscordRelay();
+  const post = (text: string) => calls.find((c) => c.fn === "postToThread" && String(c.args[1]).includes(text));
+  const filesOf = (c: { args: unknown[] } | undefined) => (c?.args[2] as { name: string; data: Buffer }[] | undefined) ?? [];
+  const inbound = post("MIRTEST Hello, my account is locked");
+  check("a translated customer message is posted in the team's language", !!inbound && !String(inbound.args[1]).includes("Konto"), inbound?.args[1]);
+  check("its label names the original language", String(inbound?.args[1]).includes("_(translated from German)_"), inbound?.args[1]);
+  check("the original is attached", filesOf(inbound).some((f) => f.name === "original-de.txt" && f.data.toString("utf8") === "MIRTEST Hallo, mein Konto ist gesperrt"));
+  const outbound = post("> MIRTEST We unlocked it");
+  check("a translated reply is posted as the team wrote it", !!outbound && String(outbound.args[1]).includes("_(reply sent to customer in German)_"), outbound?.args[1]);
+  check("what the customer got is attached", filesOf(outbound).some((f) => f.name === "sent-de.txt" && f.data.toString("utf8") === "MIRTEST Wir haben es entsperrt"));
+  const failed = post("MIRTEST Noch eine Frage");
+  check("a failed translation is posted as written and says so", String(failed?.args[1]).includes("_(in German, the translation failed)_") && filesOf(failed).length === 0, failed?.args[1]);
 
   // A long message (an e-mail) is relayed whole, and every piece of the split post stays quoted.
   calls.length = 0;
