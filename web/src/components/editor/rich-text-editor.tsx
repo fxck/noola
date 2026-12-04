@@ -58,6 +58,7 @@ import {
   Link2,
 } from "lucide-react";
 import { EDITOR_NODES, MD_TRANSFORMERS, editorTheme, onEditorError } from "./config";
+import { CodeHighlightPlugin } from "./code-highlight";
 import {
   OPEN_LINK_EDITOR_COMMAND,
   ToolbarButton,
@@ -270,6 +271,7 @@ export function RichTextEditor({
           />
           <HistoryPlugin />
           <ListPlugin />
+          <CodeHighlightPlugin />
           <LinkPlugin />
           <MarkdownShortcutPlugin transformers={MD_TRANSFORMERS} />
           <OnChangePlugin onChange={handleChange} ignoreSelectionChange />

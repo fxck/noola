@@ -5,6 +5,7 @@ import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { EDITOR_NODES, editorTheme, onEditorError } from "./config";
 import { $importMarkdown } from "./import-markdown";
+import { CodeHighlightPlugin } from "./code-highlight";
 import { cn } from "@/lib/utils";
 
 // Cheap stable key so the read-only tree re-initializes when the body changes
@@ -54,6 +55,7 @@ export function ArticleBody({ markdown, className, messageLinks = false }: { mar
           placeholder={null}
           ErrorBoundary={LexicalErrorBoundary}
         />
+        <CodeHighlightPlugin />
       </LexicalComposer>
     </div>
   );
