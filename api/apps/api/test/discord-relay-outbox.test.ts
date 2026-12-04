@@ -36,7 +36,7 @@ const mock: MirrorTransport = {
   async createForumPost() { return null; },
   async createMessageThread() { return null; },
   async postToThread(threadId, content, _files, _mentions, opts) {
-    postCalls.push({ threadId, content, nonce: opts?.nonce });
+    postCalls.push({ threadId, content: Array.isArray(content) ? content.join("\n") : content, nonce: opts?.nonce });
     if (postFailOnce) { postFailOnce = false; throw new Error("socket hang up (test)"); }
     return true;
   },

@@ -13,7 +13,8 @@ import { addParticipant } from "./participants.js";
 import { canonicalEmojiName, getReactionMap } from "./classification.js";
 import { resolveTeammate, discordIdForSeat, unlinkedTeammateByName } from "./discord-classify.js";
 import { markConversationSpam } from "./spam.js";
-import { discordTokensToText, mdToDiscord, plainThreadName, splitForDiscord } from "./channels/format.js";
+import { discordTokensToText, mdToDiscord, plainThreadName } from "./channels/format.js";
+import { layoutQuoted, MIRROR_MAX_FILES, type MirrorLayout } from "./mirror-layout.js";
 import { emitTicketUpdated } from "./ticket-events.js";
 import { enqueueRelay, relayNonce, type RelayRow, type DeliverResult } from "./discord-relay-outbox.js";
 import { cancelScheduledReply, getSendDelay, scheduleReply, type ScheduledSource } from "./scheduled-replies.js";
@@ -238,7 +239,8 @@ function fillLink(url: string, t: TicketBrief): string | null {
   return missing ? null : filled;
 }
 
-function postHeader(t: TicketBrief, quotedBody: string | null, quickLinks: QuickLink[] = [], toAddress: string | null = null): string {
+/** The forum post's lines before the quoted message, and its links and help after it. */
+function postHeader(t: TicketBrief, quickLinks: QuickLink[] = [], toAddress: string | null = null): { head: string; tail: string } {
   const who = t.contact_name || t.contact_email || "Unknown contact";
   const via = t.channel_type === "email" ? `e-mail${toAddress ? ` to ${toAddress}` : ""}` : t.channel_type;
   const lines = [
@@ -252,7 +254,8 @@ function postHeader(t: TicketBrief, quotedBody: string | null, quickLinks: Quick
   if (t.contact_external_id) meta.push(`ID: ${t.contact_external_id}`);
   if (t.contact_company) meta.push(`Company: ${t.contact_company}`);
   if (meta.length) lines.push(meta.join(" · "));
-  if (quotedBody) lines.push("", quotedBody);
+  const head = `${lines.join("\n")}\n`;
+  const after: string[] = [];
   const base = webBase();
   const links: string[] = [];
   if (base) links.push(`Console: <${base}/tickets/${t.id}>`); // <> suppresses Discord's link-preview embed (matches the quick-links below)
@@ -262,9 +265,9 @@ function postHeader(t: TicketBrief, quotedBody: string | null, quickLinks: Quick
     const u = fillLink(ql.url, t);
     if (u) links.push(`${ql.label}: <${u}>`);
   }
-  if (links.length) lines.push("", links.join("\n"));
-  lines.push("", `_Messages here are internal notes. React ${PROMOTE_EMOJI} on a message to send it to the customer; ✅ closes, 🔄 reopens, 👀 assigns to you, 💤 snoozes, 🚫 marks spam._`);
-  return lines.join("\n");
+  if (links.length) after.push("", links.join("\n"));
+  after.push("", `_Messages here are internal notes. React ${PROMOTE_EMOJI} on a message to send it to the customer; ✅ closes, 🔄 reopens, 👀 assigns to you, 💤 snoozes, 🚫 marks spam._`);
+  return { head, tail: after.join("\n") };
 }
 
 export interface MirrorRef {
@@ -356,22 +359,22 @@ export async function mirrorTicket(tenantId: string, ticketId: string, binding: 
   // screenshot shows it on Discord from the start (not just in later replies).
   const seedRows = latest ? await attachmentStorageForMessage(tenantId, latest.id).catch(() => []) : [];
   const seed = await loadFiles(seedRows);
-  const seedQuote = latest?.body ? fitQuote(latest.body, seed.files) : null;
+  const { head, tail } = postHeader(t, binding.quick_links, latest?.to_address ?? null);
+  const post = layoutQuoted(latest?.body ? head : head.trimEnd(), latest?.body ?? "", `${tail}${droppedNote(seed.dropped)}`, seed.files);
   const created = await tp
-    .createForumPost(
-      binding.forum_channel_id, postTitle(t),
-      postHeader(t, seedQuote?.quoted ?? null, binding.quick_links, latest?.to_address ?? null) + droppedNote(seed.dropped),
-      mirrorTagNames(t), seedQuote?.files ?? seed.files,
-    )
+    .createForumPost(binding.forum_channel_id, postTitle(t), post.pieces, mirrorTagNames(t), post.files, { suppressEmbeds: true })
     .catch(() => null);
   if (!created) {
     await relayPool.query("DELETE FROM ticket_mirror WHERE tenant_id = $1 AND ticket_id = $2 AND post_thread_id LIKE 'pending:%'", [tenantId, ticketId]);
     return null;
   }
+  // If the post's later messages failed, it records no seed, and the message is relayed whole with its files.
+  const seeded = created.complete !== false && latest;
   await relayPool.query(
     "UPDATE ticket_mirror SET post_thread_id = $3, seed_message_id = $4, seed_attachment_ids = $5 WHERE tenant_id = $1 AND ticket_id = $2",
-    [tenantId, ticketId, created.threadId, latest?.id ?? null, seedRows.map((r) => r.id)],
+    [tenantId, ticketId, created.threadId, seeded ? latest.id : null, seeded ? seedRows.map((r) => r.id) : null],
   );
+  if (latest && !seeded) await enqueueRelay("message", tenantId, ticketId, `message:${latest.id}`, { messageId: latest.id });
   return getTicketMirror(tenantId, ticketId);
 }
 
@@ -482,7 +485,6 @@ export function mirrorUrl(m: MirrorRef): string {
 // Discord free-tier upload ceiling is 25 MB, but we stay conservative (8 MB/file, ≤10 files) so a
 // mirror never fails the whole post on one oversized file. Oversized/too-many are dropped with a note.
 const MIRROR_ATTACH_MAX_BYTES = 8 * 1024 * 1024;
-const MIRROR_ATTACH_MAX_FILES = 10;
 
 /** Load a message's stored attachments as Discord-uploadable files (bytes streamed from object
  *  storage), applying the size/count caps. `dropped` counts anything skipped so the caller can note
@@ -495,7 +497,7 @@ async function loadFiles(rows: AttachmentStorage[]): Promise<{ files: MirrorFile
   const files: MirrorFile[] = [];
   let dropped = 0;
   for (const a of rows) {
-    if (files.length >= MIRROR_ATTACH_MAX_FILES || (a.size_bytes ?? 0) > MIRROR_ATTACH_MAX_BYTES) { dropped++; continue; }
+    if (files.length >= MIRROR_MAX_FILES || (a.size_bytes ?? 0) > MIRROR_ATTACH_MAX_BYTES) { dropped++; continue; }
     const obj = await getObject(a.storage_key).catch(() => null);
     if (!obj || obj.body.byteLength > MIRROR_ATTACH_MAX_BYTES) { dropped++; continue; }
     files.push({ name: a.filename || "file", data: obj.body });
@@ -510,52 +512,6 @@ function droppedNote(dropped: number): string {
 
 /** A thin rule prepended to each relayed message so consecutive posts don't merge into one wall. */
 const MIRROR_DIVIDER = "──────────";
-
-// The transport splits a long post into 2000-char messages on line boundaries. A shorter line keeps its "> " in every piece.
-const QUOTE_LINE_MAX = 1900;
-// Discord takes about one message a second per channel, and a relay must land within the outbox's deadline.
-// A longer body is cut at a line, and the full text is attached as a file.
-const MAX_QUOTED_CHARS = 7_000;
-
-/** `line` in pieces of at most `max` UTF-16 units, never splitting a surrogate pair. */
-function wrapLine(line: string, max: number): string[] {
-  if (line.length <= max) return [line];
-  const out: string[] = [];
-  for (let i = 0; i < line.length; ) {
-    let end = Math.min(i + max, line.length);
-    if (end < line.length && /[\uD800-\uDBFF]/.test(line[end - 1])) end--;
-    out.push(line.slice(i, end));
-    i = end;
-  }
-  return out;
-}
-
-/** The quoted body within MAX_QUOTED_CHARS, plus `files` with the full text added when the body doesn't fit. */
-function fitQuote(body: string, files: MirrorFile[]): { quoted: string; files: MirrorFile[] } {
-  const quoted = quoteBlock(body);
-  if (quoted.length <= MAX_QUOTED_CHARS) return { quoted, files };
-  let cut = "";
-  for (const line of quoted.split("\n")) {
-    if (cut.length + line.length + 1 > MAX_QUOTED_CHARS) break;
-    cut += (cut ? "\n" : "") + line;
-  }
-  if (files.length >= MIRROR_ATTACH_MAX_FILES) return { quoted: `${cut}\n_(message continues - open the ticket in Noola for the rest)_`, files };
-  return {
-    quoted: `${cut}\n_(message continues - the full text is attached as message.txt)_`,
-    files: [...files, { name: "message.txt", data: Buffer.from(body, "utf8"), keepWhenRefused: true }],
-  };
-}
-
-/** Render a relayed message body as a Discord blockquote: every line (blanks included, to preserve
- *  paragraph spacing inside the quote) gets a "> " prefix, so the body reads as one visually-bracketed
- *  block under its author header instead of flowing straight into the next message. */
-function quoteBlock(body: string): string {
-  return body
-    .split("\n")
-    .flatMap((line) => wrapLine(line, QUOTE_LINE_MAX))
-    .map((line) => `> ${line}`)
-    .join("\n");
-}
 
 /** True if the ticket has ANY ticket_mirror row — including a still-`pending:` one mid-creation. The
  *  relay enqueue gates on this so (a) the vast majority of tickets (no binding / discord-origin) never
@@ -722,15 +678,9 @@ async function deliverMessageRelay(
   const name = row.author_name || (isCustomer ? "Customer" : row.auto ? "AI assistant" : "Support");
   const label = isCustomer ? `💬 **${name}:**` : `↩️ **${name}** _(reply sent to customer)_:`;
   const loaded = await loadMirrorFiles(tenantId, messageId);
-  const { quoted, files } = fitQuote(mdToDiscord(row.body), loaded.files);
+  const post = layoutQuoted(`${MIRROR_DIVIDER}\n${label}`, mdToDiscord(row.body), droppedNote(loaded.dropped).trim(), loaded.files);
   try {
-    const posted = await tp.postToThread(
-      mirror.post_thread_id,
-      `${MIRROR_DIVIDER}\n${label}\n${quoted}${droppedNote(loaded.dropped)}`,
-      files,
-      undefined,
-      { nonce },
-    );
+    const posted = await tp.postToThread(mirror.post_thread_id, post.pieces, post.files, undefined, { nonce, suppressEmbeds: true });
     if (!posted) return { ok: false, retriable: true, error: "thread unreachable" };
   } catch (e) {
     return { ok: false, retriable: true, error: (e as Error)?.message ?? String(e) };
@@ -755,32 +705,36 @@ async function noteForMirror(noteId: string): Promise<NoteForMirror | null> {
 }
 
 /** The bot's post of a note: a labelled quote, with the note's files when it has any. */
-function noteMirrorPost(note: NoteForMirror, files: MirrorFile[], dropped: number): { content: string; files: MirrorFile[] } {
+function noteMirrorPost(note: NoteForMirror, files: MirrorFile[], dropped: number): MirrorLayout {
   const name = note.author_name?.trim() || "Human agent";
   const label = `📝 **${name}** _(internal note${note.edited_at ? ", edited" : ""})_:`;
-  const fitted = fitQuote(mdToDiscord(note.body), files);
-  return { content: `${MIRROR_DIVIDER}\n${label}\n${fitted.quoted}${droppedNote(dropped)}`, files: fitted.files };
+  return layoutQuoted(`${MIRROR_DIVIDER}\n${label}`, mdToDiscord(note.body), droppedNote(dropped).trim(), files);
 }
 
-/** Posts a note and records the messages it became, so a later edit or deletion can reach them. */
-async function postNoteCopy(tp: MirrorTransport, mirror: MirrorRef, tenantId: string, noteId: string, note: NoteForMirror, nonce: string): Promise<string[]> {
+/** Posts a note and returns the messages it became, and whether the layout added a file such as message.txt. */
+async function postNoteCopy(
+  tp: MirrorTransport, mirror: MirrorRef, tenantId: string, noteId: string, note: NoteForMirror, nonce: string,
+): Promise<{ ids: string[]; layoutFiles: boolean }> {
   const loaded = await loadFiles(await attachmentStorageForNote(tenantId, noteId).catch(() => []));
   const post = noteMirrorPost(note, loaded.files, loaded.dropped);
   let ids: string[] = [];
-  const posted = await tp.postToThread(mirror.post_thread_id, post.content, post.files.length ? post.files : undefined, undefined, {
+  const posted = await tp.postToThread(mirror.post_thread_id, post.pieces, post.files.length ? post.files : undefined, undefined, {
     nonce,
+    suppressEmbeds: true,
     onPosted: (messageIds) => (ids = messageIds),
   });
   if (!posted) throw new Error("thread unreachable");
-  return ids;
+  return { ids, layoutFiles: post.files.length > loaded.files.length };
 }
 
-async function recordNoteCopy(tenantId: string, ticketId: string, noteId: string, threadId: string, ids: string[]): Promise<void> {
-  for (const [position, id] of ids.entries()) {
+async function recordNoteCopy(
+  tenantId: string, ticketId: string, noteId: string, threadId: string, copy: { ids: string[]; layoutFiles: boolean },
+): Promise<void> {
+  for (const [position, id] of copy.ids.entries()) {
     await relayPool.query(
-      `INSERT INTO note_mirror_posts (discord_message_id, tenant_id, ticket_id, note_id, thread_id, position)
-       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (discord_message_id) DO NOTHING`,
-      [id, tenantId, ticketId, noteId, threadId, position],
+      `INSERT INTO note_mirror_posts (discord_message_id, tenant_id, ticket_id, note_id, thread_id, position, layout_files)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (discord_message_id) DO NOTHING`,
+      [id, tenantId, ticketId, noteId, threadId, position, copy.layoutFiles],
     );
   }
   // A note deleted while its copy was being posted leaves no copy behind.
@@ -794,13 +748,16 @@ async function deliverNoteRelay(tp: MirrorTransport, mirror: MirrorRef, row: Rel
       // A row without a noteId carries its text.
       const legacy = { body: String(row.payload.body ?? ""), author_name: (row.payload.authorName as string | null) ?? null, edited_at: null };
       const post = noteMirrorPost(legacy, [], 0);
-      const posted = await tp.postToThread(mirror.post_thread_id, post.content, post.files.length ? post.files : undefined, undefined, { nonce: relayNonce(row.id) });
+      const posted = await tp.postToThread(mirror.post_thread_id, post.pieces, post.files.length ? post.files : undefined, undefined, {
+        nonce: relayNonce(row.id),
+        suppressEmbeds: true,
+      });
       return posted ? { ok: true, retriable: false } : { ok: false, retriable: true, error: "thread unreachable" };
     }
     const note = await noteForMirror(noteId);
     if (!note) return { ok: true, retriable: false };
-    const ids = await postNoteCopy(tp, mirror, row.tenant_id, noteId, note, relayNonce(row.id));
-    await recordNoteCopy(row.tenant_id, row.ticket_id, noteId, mirror.post_thread_id, ids);
+    const copy = await postNoteCopy(tp, mirror, row.tenant_id, noteId, note, relayNonce(row.id));
+    await recordNoteCopy(row.tenant_id, row.ticket_id, noteId, mirror.post_thread_id, copy);
   } catch (e) {
     return { ok: false, retriable: true, error: (e as Error)?.message ?? String(e) };
   }
@@ -815,8 +772,8 @@ async function deliverNoteEditRelay(tp: MirrorTransport, mirror: MirrorRef, row:
   const noteId = String(row.payload.noteId ?? "");
   const note = await noteForMirror(noteId);
   if (!note) return { ok: true, retriable: false };
-  const copy = await relayPool.query<{ discord_message_id: string; thread_id: string }>(
-    "SELECT discord_message_id, thread_id FROM note_mirror_posts WHERE tenant_id = $1 AND note_id = $2 ORDER BY position",
+  const copy = await relayPool.query<{ discord_message_id: string; thread_id: string; layout_files: boolean }>(
+    "SELECT discord_message_id, thread_id, layout_files FROM note_mirror_posts WHERE tenant_id = $1 AND note_id = $2 ORDER BY position",
     [row.tenant_id, noteId],
   );
   if (!copy.rowCount) {
@@ -826,18 +783,19 @@ async function deliverNoteEditRelay(tp: MirrorTransport, mirror: MirrorRef, row:
   }
   try {
     const text = noteMirrorPost(note, [], 0);
-    const chunks = splitForDiscord(text.content, 2000);
-    let inPlace = text.files.length === 0 && chunks.length === copy.rowCount && Boolean(tp.editInThread);
+    const chunks = text.pieces;
+    // An edit in place keeps the copy's files, so a copy with a file that the layout added is posted again.
+    let inPlace = text.files.length === 0 && !copy.rows.some((r) => r.layout_files) && chunks.length === copy.rowCount && Boolean(tp.editInThread);
     for (let i = 0; inPlace && i < chunks.length; i++) {
       const r = await tp.editInThread!(copy.rows[i].thread_id, copy.rows[i].discord_message_id, chunks[i]);
       if (r === "failed") return { ok: false, retriable: true, error: "edit not applied" };
       if (r === "gone") inPlace = false;
     }
     if (inPlace) return { ok: true, retriable: false };
-    const ids = await postNoteCopy(tp, mirror, row.tenant_id, noteId, note, relayNonce(row.id));
+    const reposted = await postNoteCopy(tp, mirror, row.tenant_id, noteId, note, relayNonce(row.id));
     const old = copy.rows.map((r) => r.discord_message_id);
     await relayPool.query("DELETE FROM note_mirror_posts WHERE discord_message_id = ANY($1::text[])", [old]);
-    await recordNoteCopy(row.tenant_id, row.ticket_id, noteId, mirror.post_thread_id, ids);
+    await recordNoteCopy(row.tenant_id, row.ticket_id, noteId, mirror.post_thread_id, reposted);
     await enqueueRelay("note_delete", row.tenant_id, row.ticket_id, `note_delete:${old[0]}`, { threadId: copy.rows[0].thread_id, messageIds: old });
   } catch (e) {
     return { ok: false, retriable: true, error: (e as Error)?.message ?? String(e) };
