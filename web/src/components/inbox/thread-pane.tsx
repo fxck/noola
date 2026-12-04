@@ -245,6 +245,7 @@ export function ThreadPane({
     (acc, m) => (m.author_type === "agent" && m.seen_at ? m : acc),
     null,
   );
+  const lastCustomerMessage = (messages ?? []).reduce<Message | null>((acc, m) => (m.author_type === "customer" ? m : acc), null);
 
   // The agent may switch tickets while a request runs, and then the pane must not load the old one.
   function reloadIfStillOn(ticketId: string) {
@@ -529,6 +530,7 @@ export function ThreadPane({
           defaultCc={emailCc}
           sendDelay={sendDelay}
           pending={pending}
+          lastCustomerMessage={lastCustomerMessage}
           onSent={() => void loadMessages()}
           onMutated={onMutated}
           onNoteAdded={() => reloadNotes(ticket.id)}

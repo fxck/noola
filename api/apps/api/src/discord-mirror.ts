@@ -6,7 +6,7 @@ import { getObject } from "./storage.js";
 import { ingestInbound } from "./ingest.js";
 import { notifyContactByEmailIfAway } from "./email.js";
 import { getChannelDriver } from "./channels/registry.js";
-import { translateOutboundReply, stampOutboundTranslation } from "./translate.js";
+import { localeName, translateOutboundReply, type MessageTranslation } from "./translate.js";
 import { getMirrorTransport, setDiscordTransportForTests, rateLimitWaitMs, type MirrorTransport, type MirrorFile } from "./discord-gateway.js";
 import { assignTicket, setTicketStatus, snoozeTicket } from "./tickets.js";
 import { addParticipant } from "./participants.js";
@@ -348,21 +348,25 @@ export async function mirrorTicket(tenantId: string, ticketId: string, binding: 
   // Latest customer message seeds the post body (best-effort).
   const latest = await withTenant(tenantId, async (c) => {
     const r = await c.query(
-      `SELECT id, body, meta->>'to' AS to_address FROM messages WHERE ticket_id = $1 AND author_type = 'customer' AND deleted_at IS NULL
+      `SELECT id, body, created_at, meta->>'to' AS to_address, meta AS language FROM messages WHERE ticket_id = $1 AND author_type = 'customer' AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT 1`,
       [ticketId],
     );
-    return r.rowCount ? (r.rows[0] as { id: string; body: string; to_address: string | null }) : null;
+    return r.rowCount ? (r.rows[0] as { id: string; body: string; created_at: Date; to_address: string | null; language: MessageLanguage | null }) : null;
   });
 
   // Attach that seeding message's files to the initial forum post, so a ticket opened with a
   // screenshot shows it on Discord from the start (not just in later replies).
   const seedRows = latest ? await attachmentStorageForMessage(tenantId, latest.id).catch(() => []) : [];
-  const seed = await loadFiles(seedRows);
-  const { head, tail } = postHeader(t, binding.quick_links, latest?.to_address ?? null);
-  const post = layoutQuoted(latest?.body ? head : head.trimEnd(), latest?.body ?? "", `${tail}${droppedNote(seed.dropped)}`, seed.files);
+  const view = latest ? languageView(latest.body, latest.language, true) : null;
+  const seed = withLanguageFile(await loadFiles(seedRows), view?.file ?? null);
+  // A translated opening message names the post with its translated subject.
+  const titled = latest?.language?.translation?.subject ? { ...t, subject: latest.language.translation.subject } : t;
+  const header = postHeader(titled, binding.quick_links, latest?.to_address ?? null);
+  const head = view?.note ? `${header.head}_(${view.note})_\n` : header.head;
+  const post = layoutQuoted(view?.text ? head : head.trimEnd(), view?.text ?? "", `${header.tail}${droppedNote(seed.dropped)}`, seed.files);
   const created = await tp
-    .createForumPost(binding.forum_channel_id, postTitle(t), post.pieces, mirrorTagNames(t), post.files, { suppressEmbeds: true })
+    .createForumPost(binding.forum_channel_id, postTitle(titled), post.pieces, mirrorTagNames(t), post.files, { suppressEmbeds: true })
     .catch(() => null);
   if (!created) {
     await relayPool.query("DELETE FROM ticket_mirror WHERE tenant_id = $1 AND ticket_id = $2 AND post_thread_id LIKE 'pending:%'", [tenantId, ticketId]);
@@ -375,7 +379,24 @@ export async function mirrorTicket(tenantId: string, ticketId: string, binding: 
     [tenantId, ticketId, created.threadId, seeded ? latest.id : null, seeded ? seedRows.map((r) => r.id) : null],
   );
   if (latest && !seeded) await enqueueRelay("message", tenantId, ticketId, `message:${latest.id}`, { messageId: latest.id });
+  if (latest) await relayMessagesAfter(tenantId, ticketId, latest.id, latest.created_at);
   return getTicketMirror(tenantId, ticketId);
+}
+
+/**
+ * Queues the messages stored after the post's opening message, such as a reply sent while the post waited for a translation.
+ * Their own relay found no post yet. A message already queued is not queued again.
+ */
+async function relayMessagesAfter(tenantId: string, ticketId: string, seedId: string, after: Date): Promise<void> {
+  // The column keeps microseconds and `after` only milliseconds, so the seed itself is left out by its id.
+  const r = await withTenant(tenantId, (c) =>
+    c.query<{ id: string }>(
+      `SELECT id FROM messages WHERE ticket_id = $1 AND created_at > $2 AND id <> $3 AND deleted_at IS NULL AND author_type IN ('customer', 'agent')
+        ORDER BY created_at, id`,
+      [ticketId, after, seedId],
+    ),
+  );
+  for (const { id } of r.rows) await enqueueRelay("message", tenantId, ticketId, `message:${id}`, { messageId: id });
 }
 
 /**
@@ -508,6 +529,37 @@ async function loadFiles(rows: AttachmentStorage[]): Promise<{ files: MirrorFile
 /** " _(N attachments too large to mirror)_" suffix, or "" when nothing was dropped. */
 function droppedNote(dropped: number): string {
   return dropped ? `\n_(${dropped} attachment${dropped > 1 ? "s" : ""} too large to mirror)_` : "";
+}
+
+/** The translation fields of a message's meta. */
+interface MessageLanguage {
+  translation?: MessageTranslation;
+  translationFailed?: string;
+}
+
+/**
+ * How a mirrored message shows its translation: the text to quote, a note for its label, and the other version as a file.
+ * A customer message shows the team's translation with the original attached. A reply shows the team's words with what the customer got attached.
+ */
+function languageView(body: string, meta: MessageLanguage | null, customer: boolean): { text: string; note: string; file: MirrorFile | null } {
+  const tr = meta?.translation;
+  const file = (name: string, text: string): MirrorFile => ({ name, data: Buffer.from(text, "utf8"), keepWhenRefused: true });
+  if (customer && tr?.agentFacing === "text") {
+    return { text: tr.text, note: `translated from ${localeName(tr.from)}`, file: file(`original-${tr.from}.txt`, body) };
+  }
+  if (!customer && tr?.agentFacing === "body") return { text: body, note: `in ${localeName(tr.to)}`, file: file(`sent-${tr.to}.txt`, tr.text) };
+  const failed = meta?.translationFailed;
+  if (failed) {
+    return { text: body, note: customer ? `in ${localeName(failed)}, the translation failed` : `as written, the translation into ${localeName(failed)} failed`, file: null };
+  }
+  return { text: body, note: "", file: null };
+}
+
+/** The message's files with the language file first. When the files are full, the last attachment gives way and counts as dropped. */
+function withLanguageFile(loaded: { files: MirrorFile[]; dropped: number }, file: MirrorFile | null): { files: MirrorFile[]; dropped: number } {
+  if (!file) return loaded;
+  const files = [file, ...loaded.files];
+  return files.length > MIRROR_MAX_FILES ? { files: files.slice(0, MIRROR_MAX_FILES), dropped: loaded.dropped + 1 } : { files, dropped: loaded.dropped };
 }
 
 /** A thin rule prepended to each relayed message so consecutive posts don't merge into one wall. */
@@ -663,22 +715,25 @@ async function deliverMessageRelay(
 ): Promise<DeliverResult> {
   const row = await withTenant(tenantId, async (c) => {
     const r = await c.query(
-      `SELECT m.body, m.author_type, COALESCE(m.auto, false) AS auto,
+      `SELECT m.body, m.author_type, COALESCE(m.auto, false) AS auto, m.meta AS language,
               COALESCE((SELECT u.name FROM users u WHERE u.tenant_id = m.tenant_id AND u.id = m.author_id),
                        m.author_external_name,
                        (SELECT ct.name FROM contacts ct WHERE ct.tenant_id = m.tenant_id AND ct.id = m.author_contact_id)) AS author_name
          FROM messages m WHERE m.id = $1 AND m.ticket_id = $2`,
       [messageId, ticketId],
     );
-    return r.rowCount ? r.rows[0] as { body: string; author_type: string; auto: boolean; author_name: string | null } : null;
+    return r.rowCount ? r.rows[0] as { body: string; author_type: string; auto: boolean; language: MessageLanguage | null; author_name: string | null } : null;
   }).catch(() => null);
   // Message deleted before we could relay it → nothing to deliver; terminal, not an error.
   if (!row) return { ok: true, retriable: false, error: "source message gone" };
   const isCustomer = row.author_type === "customer";
   const name = row.author_name || (isCustomer ? "Customer" : row.auto ? "AI assistant" : "Support");
-  const label = isCustomer ? `💬 **${name}:**` : `↩️ **${name}** _(reply sent to customer)_:`;
-  const loaded = await loadMirrorFiles(tenantId, messageId);
-  const post = layoutQuoted(`${MIRROR_DIVIDER}\n${label}`, mdToDiscord(row.body), droppedNote(loaded.dropped).trim(), loaded.files);
+  const view = languageView(row.body, row.language, isCustomer);
+  const label = isCustomer
+    ? view.note ? `💬 **${name}** _(${view.note})_:` : `💬 **${name}:**`
+    : `↩️ **${name}** _(reply sent to customer${view.note ? ` ${view.note}` : ""})_:`;
+  const loaded = withLanguageFile(await loadMirrorFiles(tenantId, messageId), view.file);
+  const post = layoutQuoted(`${MIRROR_DIVIDER}\n${label}`, mdToDiscord(view.text), droppedNote(loaded.dropped).trim(), loaded.files);
   try {
     const posted = await tp.postToThread(mirror.post_thread_id, post.pieces, post.files, undefined, { nonce, suppressEmbeds: true });
     if (!posted) return { ok: false, retriable: true, error: "thread unreachable" };
@@ -1346,16 +1401,22 @@ interface PromotedMessage {
 async function sendPromotedMessage(p: PromotedMessage): Promise<{ messageId: string; delivered: boolean; reason?: string; replay?: boolean }> {
   const { seatId, attribution } = p;
   const readable = discordTokensToText(p.body);
+  const idempotencyKey = `discord-mirror-promote:${p.discordMessageId}`;
+  // The translation is stored with the reply, so the widget shows the customer the translated text. A repeated send isn't translated again.
+  const repeated = await withTenant(p.tenantId, (c) => c.query("SELECT 1 FROM messages WHERE idempotency_key = $1", [idempotencyKey]))
+    .then((r) => (r.rowCount ?? 0) > 0);
+  const translated = repeated ? null : await translateOutboundReply(p.tenantId, p.ticketId, readable);
   const result = await ingestInbound({
     tenantId: p.tenantId,
     ticketId: p.ticketId,
     body: readable,
+    meta: translated?.meta ?? undefined,
     authorType: "agent",
     authorKind: seatId ? "agent" : "community",
     authorId: seatId ?? null,
     authorExternalName: attribution ?? p.authorDisplayName ?? "Support",
     origin: "discord_mirror",
-    idempotencyKey: `discord-mirror-promote:${p.discordMessageId}`,
+    idempotencyKey,
   });
   await settlePromotedMessage(p.tenantId, p.ticketId, p.discordMessageId, p.threadId, p.noteId, result.messageId);
   // A retry after a crash finds the reply recorded, and it may already have reached the customer.
@@ -1368,9 +1429,7 @@ async function sendPromotedMessage(p: PromotedMessage): Promise<{ messageId: str
   }).catch(() => {});
 
   // Only Discord renders the custom emoji and timestamp tokens as written.
-  const outbound = result.channelType === "discord" ? p.body : readable;
-  const { dispatchBody, meta } = await translateOutboundReply(p.tenantId, result.ticketId, outbound);
-  if (meta) void stampOutboundTranslation(p.tenantId, result.messageId, meta);
+  const dispatchBody = translated && "translation" in (translated.meta ?? {}) ? translated.dispatchBody : result.channelType === "discord" ? p.body : readable;
 
   const driver = getChannelDriver(result.channelType);
   const out = driver?.dispatch

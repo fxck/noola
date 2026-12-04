@@ -247,6 +247,10 @@ export interface MessageMeta {
   traceId?: string | null;
   /** Auto-translation, independent of the autoreply fields above. */
   translation?: MessageTranslation | null;
+  /** The language of a customer message (ISO-639-1), named after the message is stored. */
+  language?: string;
+  /** The language that a translation failed for. A customer message shows its body as is, and a reply went out as written. */
+  translationFailed?: string;
   /** The support address an inbound e-mail was sent to. */
   to?: string;
 }
@@ -382,6 +386,7 @@ export async function sendReply(
   cc?: string[],
   clientMessageId?: string,
   sendNow?: boolean,
+  translate?: boolean,
 ): Promise<SendReplyResult> {
   const r = await api<
     | { ticketId: string; messageId: string; delivered: boolean; queued?: boolean }
@@ -395,10 +400,16 @@ export async function sendReply(
       ...(cc?.length ? { cc } : {}),
       ...(clientMessageId ? { clientMessageId } : {}),
       ...(sendNow ? { sendNow } : {}),
+      ...(translate === false ? { translate } : {}),
     }),
   });
   if ("scheduledReplyId" in r) return { kind: "scheduled", scheduledReplyId: r.scheduledReplyId, sendAt: r.sendAt };
   return { kind: "sent", delivered: r.delivered, queued: r.queued };
+}
+
+/** The language that a reply on the ticket would be translated into, or null when it goes out as written. */
+export async function fetchReplyLanguage(ticketId: string): Promise<string | null> {
+  return (await api<{ language: string | null }>(`/tickets/${ticketId}/reply-language`)).language;
 }
 
 // ---- Scheduled replies (the workspace's send delay) --------------------------
@@ -426,6 +437,8 @@ export interface CancelledReply {
   attachments: Attachment[];
   cc: string[];
   channel: string | null;
+  /** False when the reply was to be sent as written. */
+  translate: boolean;
 }
 
 export async function cancelScheduledReply(id: string): Promise<CancelledReply> {

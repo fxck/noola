@@ -16,7 +16,7 @@ export default async function scheduledReplyRoutes(app: FastifyInstance) {
     return { scheduledReplies: await listOpenScheduledReplies(tenantId, id) };
   }));
 
-  // The reply comes back so the composer can offer it again, with its files, Cc and channel.
+  // The reply comes back so the composer can offer it again, with its files, Cc, channel and translation choice.
   app.post("/scheduled-replies/:id/cancel", tenanted(async (tenantId, req, reply) => {
     const { id } = req.params as { id: string };
     const row = await cancelScheduledReply(tenantId, id);
@@ -24,7 +24,7 @@ export default async function scheduledReplyRoutes(app: FastifyInstance) {
     const attachments = await pendingAttachments(tenantId, row.ticket_id, row.request.attachmentIds ?? []).catch(() => []);
     return {
       cancelled: true, body: row.body, source: row.source,
-      attachments, cc: row.request.cc ?? [], channel: row.request.channel ?? null,
+      attachments, cc: row.request.cc ?? [], channel: row.request.channel ?? null, translate: row.request.translate !== false,
     };
   }));
 

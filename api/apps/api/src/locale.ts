@@ -36,7 +36,18 @@ export const LANGUAGE_NAMES: Record<string, string> = {
  *  and to "Unknown" for null — safe to call with anything the UI hands over. */
 export function localeName(code: string | null | undefined): string {
   if (!code) return "Unknown";
-  return LANGUAGE_NAMES[code] ?? code.toUpperCase();
+  return LANGUAGE_NAMES[code] ?? intlName(code) ?? code.toUpperCase();
+}
+
+// The model can name a language that LANGUAGE_NAMES doesn't list.
+const displayNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
+
+function intlName(code: string): string | null {
+  try {
+    return displayNames.of(code) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // ── Script-based detection (high confidence) ─────────────────────────────────
@@ -75,6 +86,25 @@ const STOPWORDS: Record<string, string[]> = {
 
 const WORD_RE = /[\p{L}]+/gu;
 
+/** Whether `text` has a letter of a script that names a language, such as kana, Hangul or Cyrillic. */
+export function hasNamedScript(text: string): boolean {
+  return SCRIPT_RULES.some(([, re]) => re.test(text));
+}
+
+/**
+ * The language that a non-Latin script in `text` names, at any length. Null for Latin text.
+ * The script has to be at least a third of the letters, so a name or a pasted string in it doesn't decide.
+ */
+export function scriptLanguage(text: string): string | null {
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  const latin = text.match(/\p{Script=Latin}/gu)?.length ?? 0;
+  if (letters === 0 || letters - latin < letters / 3) return null;
+  for (const [lang, re] of SCRIPT_RULES) {
+    if (re.test(text)) return lang === "ru" && UK_LETTERS.test(text) ? "uk" : lang;
+  }
+  return null;
+}
+
 /**
  * Name the primary language of `text` as an ISO-639-1 code, or null when there isn't enough signal
  * to be honest about it (too short, or no language scores above the floor). Deterministic: script
@@ -85,13 +115,8 @@ export function detectLanguage(text: string | null | undefined): string | null {
   const raw = (text ?? "").trim();
   if (raw.length < 3) return null;
 
-  // Script pass — one decisive character ends it.
-  for (const [lang, re] of SCRIPT_RULES) {
-    if (re.test(raw)) {
-      if (lang === "ru" && UK_LETTERS.test(raw)) return "uk";
-      return lang;
-    }
-  }
+  const script = scriptLanguage(raw);
+  if (script) return script;
 
   // Stopword pass over lower-cased word tokens.
   const words = raw.toLowerCase().match(WORD_RE);

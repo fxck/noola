@@ -4,6 +4,7 @@ import { withTenant } from "@repo/db";
 import { MergeTicketInput, SnoozeTicketInput, LinkTicketInput, AssignInput, TicketTeamInput, ReplyInput, OutboundConversationInput, SpamTicketInput, ParticipantInput, MarkAllReadInput } from "@repo/contracts";
 import { markConversationSpam, unmarkConversationSpam } from "../spam.js";
 import { listParticipants, addParticipant, removeParticipant } from "../participants.js";
+import { outboundLanguage } from "../translate.js";
 import { tenanted } from "../http/tenant.js";
 import { isUuid } from "../subscription-topics.js";
 import { getSlaPolicy, computeSla, type TicketSla } from "../sla.js";
@@ -404,6 +405,12 @@ export default async function ticketRoutes(app: FastifyInstance): Promise<void> 
     return { mirrored: false, url: null, ...eligibility };
   }));
 
+  // The language that a reply on the ticket is sent in, for the composer's "Will be sent in" note. Null sends it as written.
+  app.get("/tickets/:id/reply-language", tenanted(async (tenantId, req) => {
+    const id = (req.params as { id: string }).id;
+    return { language: await outboundLanguage(tenantId, id).catch(() => null) };
+  }));
+
   // Manual "Push to Discord" — mirror this ticket regardless of the binding filter.
   app.post("/tickets/:id/mirror", tenanted(async (tenantId, req, reply) => {
     const { id } = req.params as { id: string };
@@ -499,7 +506,7 @@ export default async function ticketRoutes(app: FastifyInstance): Promise<void> 
         {
           ticketId: id,
           body: parsed.data.body,
-          request: { attachmentIds: parsed.data.attachmentIds, channel: parsed.data.channel ?? null, cc: parsed.data.cc },
+          request: { attachmentIds: parsed.data.attachmentIds, channel: parsed.data.channel ?? null, cc: parsed.data.cc, translate: parsed.data.translate },
           author,
           clientMessageId: parsed.data.clientMessageId ?? null,
         },
@@ -518,6 +525,7 @@ export default async function ticketRoutes(app: FastifyInstance): Promise<void> 
         // Idempotency: a client-supplied token collapses a double-submit / transport retry to one message.
         idempotencyKey: parsed.data.clientMessageId ? `reply:${parsed.data.clientMessageId}` : null,
         author,
+        translate: parsed.data.translate,
       },
       app.log,
     );

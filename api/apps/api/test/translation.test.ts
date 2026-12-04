@@ -48,6 +48,8 @@ const CASES: LangCase[] = [
   { text: "مرحبا، لا أستطيع تسجيل الدخول إلى حسابي", want: "ar", note: "arabic" },
   { text: "Is there a free plan?", want: "en", note: "short english question with a and is" },
   { text: "I need a refund", want: null, note: "english article a is not portuguese" },
+  { text: "Please reset my password, this is my account name: 田中", want: "en", note: "a name in another script does not decide" },
+  { text: "ログインできません", want: "ja", note: "a short japanese sentence" },
   { text: "hi", want: null, note: "too short → null" },
   { text: "?!.", want: null, note: "no letters → null" },
 ];
@@ -71,17 +73,19 @@ async function main() {
   await superClean();
 
   const def = await getTranslationSettings(A);
-  check("default settings: en + auto off", def.workspaceLocale === "en" && def.autoTranslate === false);
+  check("default settings: en, no team languages, both directions off",
+    def.workspaceLocale === "en" && def.teamLocales.length === 0 && !def.translateInbound && !def.translateOutbound);
 
-  const saved = await putTranslationSettings(A, { workspaceLocale: "EN", autoTranslate: true });
+  const saved = await putTranslationSettings(A, { workspaceLocale: "EN", teamLocales: ["CS", "sk", "cs", "en"], translateInbound: true, translateOutbound: false });
   check("upsert normalises locale to lowercase", saved.workspaceLocale === "en");
-  check("upsert persists auto_translate on", saved.autoTranslate === true);
+  check("team languages are lower case, once each, without the workspace language", saved.teamLocales.join() === "cs,sk");
+  check("the two directions are saved apart", saved.translateInbound === true && saved.translateOutbound === false);
 
   const read = await getTranslationSettings(A);
-  check("read-back reflects the upsert", read.autoTranslate === true && read.workspaceLocale === "en");
+  check("read-back reflects the upsert", read.translateInbound === true && read.workspaceLocale === "en" && read.teamLocales.join() === "cs,sk");
 
-  const saved2 = await putTranslationSettings(A, { workspaceLocale: "de", autoTranslate: false });
-  check("second upsert updates in place (no duplicate row)", saved2.workspaceLocale === "de" && saved2.autoTranslate === false);
+  const saved2 = await putTranslationSettings(A, { workspaceLocale: "de", teamLocales: [], translateInbound: false, translateOutbound: true });
+  check("second upsert updates in place (no duplicate row)", saved2.workspaceLocale === "de" && saved2.translateOutbound === true && saved2.teamLocales.length === 0);
   const rows = await withTenant(A, (c) =>
     c.query("SELECT count(*)::int AS n FROM translation_settings WHERE tenant_id = current_tenant()"),
   );
@@ -94,19 +98,20 @@ async function main() {
   const noop = await translateText(A, "The account is locked", "en", "de");
   check("translateText: no hosted model → null (air-gap-safe no-op)", noop === null);
 
-  // outbound reply with auto-translate off → passthrough, no meta
-  await putTranslationSettings(A, { workspaceLocale: "en", autoTranslate: false });
+  // outbound reply with outbound translation off → passthrough, no meta
+  await putTranslationSettings(A, { workspaceLocale: "en", teamLocales: [], translateInbound: false, translateOutbound: false });
   const t = await withTenant(A, (c) =>
     c.query("INSERT INTO tickets (tenant_id, subject, channel_type, locale) VALUES (current_tenant(), 'TLTEST', 'synthetic', 'de') RETURNING id"),
   );
   const ticketId = t.rows[0].id as string;
   const off = await translateOutboundReply(A, ticketId, "Here is your answer");
-  check("outbound: auto-translate off → passthrough + no meta", off.dispatchBody === "Here is your answer" && off.meta === null);
+  check("outbound: translation off → passthrough + no meta", off.dispatchBody === "Here is your answer" && off.meta === null);
 
-  // auto-translate on, foreign ticket, but rule baseline → still passthrough (translation unavailable)
-  await putTranslationSettings(A, { workspaceLocale: "en", autoTranslate: true });
+  // Outbound on, foreign ticket, but rule baseline → passthrough, marked as not translated
+  await putTranslationSettings(A, { workspaceLocale: "en", teamLocales: [], translateInbound: false, translateOutbound: true });
   const on = await translateOutboundReply(A, ticketId, "Here is your answer");
-  check("outbound: on but no model → passthrough + no meta (degrade, not break)", on.dispatchBody === "Here is your answer" && on.meta === null);
+  check("outbound: on but no model → passthrough marked untranslated (degrade, not break)",
+    on.dispatchBody === "Here is your answer" && JSON.stringify(on.meta) === JSON.stringify({ translationFailed: "de" }));
 
   await withTenant(A, (c) => c.query("DELETE FROM tickets WHERE id = $1", [ticketId]));
 

@@ -54,6 +54,7 @@ export const ADMIN_ROUTES = new Set<string>([
   // The test spends requests from the provider's quota, which can be a few dozen a day.
   "POST /settings/model/test",
   "PUT /settings/docs-search",
+  "PUT /settings/translation",
   "PUT /settings/spam",
   "PUT /settings/gaps",
   "GET /traces",

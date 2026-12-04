@@ -30,6 +30,9 @@ import { WIDGET_JS } from "../widget-embed.js";
 import { ANSWERS_JS } from "../answers-embed.js";
 import { PIXEL_GIF } from "../tracking.js";
 
+// What the customer sees of a message `m`: the translation that a reply was sent in, else the message itself.
+const CUSTOMER_BODY = "CASE WHEN m.meta->'translation'->>'agentFacing' = 'body' THEN m.meta->'translation'->>'text' ELSE m.body END";
+
 // The customer-facing embeddable surface: the synthetic inbound channel, the Ask-AI widget lane,
 // the public help center + support-form deflection, the two-way messenger conversation poll, the
 // embed script itself, and (authed) widget-key management. Every public route resolves its tenant
@@ -769,7 +772,7 @@ export default async function widgetRoutes(app: FastifyInstance): Promise<void> 
       const cid = t.rows[0].contact_id as string | null;
       if (cid) void bumpContactSeen(wk.tenantId, cid);
       const m = await c.query(
-        `SELECT m.id, m.author_type, m.author_id, m.body, m.created_at,
+        `SELECT m.id, m.author_type, m.author_id, ${CUSTOMER_BODY} AS body, m.created_at,
                 u.name AS author_name, u.avatar_url AS author_avatar_url
            FROM messages m
            LEFT JOIN users u ON u.tenant_id = m.tenant_id AND u.id = m.author_id
@@ -873,7 +876,7 @@ export default async function widgetRoutes(app: FastifyInstance): Promise<void> 
         `SELECT * FROM (
            SELECT DISTINCT ON (t.external_channel_id)
                   t.external_channel_id AS cid, t.status, t.assistant_enabled, t.updated_at,
-                  (SELECT m.body FROM messages m
+                  (SELECT ${CUSTOMER_BODY} FROM messages m
                      WHERE m.ticket_id = t.id AND m.author_type IN ('customer','agent')
                      ORDER BY m.created_at DESC LIMIT 1) AS last_body,
                   (SELECT m.author_type FROM messages m

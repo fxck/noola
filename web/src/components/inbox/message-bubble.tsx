@@ -381,6 +381,7 @@ export function MessageBubble({
       ? `Translated from ${localeName(tr.from)}`
       : `Sent in ${localeName(tr.to)}`
     : null;
+  const failedLang = !tr ? (message.meta?.translationFailed ?? null) : null;
 
   // Attachments: images render inline as thumbnails; everything else keeps the quiet file chip.
   const atts = message.attachments ?? [];
@@ -484,6 +485,21 @@ export function MessageBubble({
             >
               {showOriginal ? "Show translation" : "Show original"}
             </button>
+          </div>
+        )}
+        {failedLang && (
+          <div className={cn("flex items-center gap-1.5 text-micro text-muted-foreground", isAgent && "flex-row-reverse")}>
+            <span
+              className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-medium"
+              title={
+                isAgent
+                  ? `Translating this reply into ${localeName(failedLang)} failed, so the customer got it as written.`
+                  : `Translating this message from ${localeName(failedLang)} failed, so it is shown as written.`
+              }
+            >
+              <Languages className="size-2.5" />
+              {isAgent ? `Sent as written · translation into ${localeName(failedLang)} failed` : `${localeName(failedLang)} · not translated`}
+            </span>
           </div>
         )}
         {!isAgent && message.has_original && (

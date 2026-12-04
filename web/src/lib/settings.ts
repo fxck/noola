@@ -178,17 +178,18 @@ export async function testModelSettings(): Promise<ModelTestResult> {
 // ── Translation (Wave 4) ─────────────────────────────────────────────────────
 
 export interface TranslationSettings {
-  /** The workspace's own language (ISO-639-1). Agent-facing text renders in this. */
+  /** The language that customer messages are translated into (ISO-639-1). */
   workspaceLocale: string;
-  /** Master switch — when on, foreign customer messages/replies bridge through the model. */
-  autoTranslate: boolean;
+  /** Other languages the team reads. Messages in them are never translated. */
+  teamLocales: string[];
+  /** Translate customer messages that the team can't read. */
+  translateInbound: boolean;
+  /** Translate replies into the customer's language when the team can't read it. */
+  translateOutbound: boolean;
   updatedAt: string | null;
 }
 
-export interface TranslationSettingsInput {
-  workspaceLocale: string;
-  autoTranslate: boolean;
-}
+export type TranslationSettingsInput = Omit<TranslationSettings, "updatedAt">;
 
 /** The languages the detector can name — offered in the workspace-language picker. `null` names the
  *  "leave undetected" nothing; every value here maps 1:1 to the server's LANGUAGE_NAMES. */

@@ -99,6 +99,8 @@ export const ReplyInput = z.object({
   clientMessageId: z.string().min(1).max(128).optional(),
   /** Skip the workspace's send delay and send at once. */
   sendNow: z.boolean().optional(),
+  /** False sends the reply as written, even when it would be translated into the customer's language. */
+  translate: z.boolean().optional(),
 });
 export type ReplyInput = z.infer<typeof ReplyInput>;
 
@@ -1588,7 +1590,10 @@ export type AutomationAuthorInput = z.infer<typeof AutomationAuthorInput>;
 /** PUT /settings/translation: the workspace language (ISO-639-1) and translation of conversations for the team. */
 export const TranslationSettingsInput = z.object({
   workspaceLocale: z.string().trim().min(2).max(8),
-  autoTranslate: z.boolean(),
+  /** Other languages the team reads, which are never translated. */
+  teamLocales: z.array(z.string().trim().min(2).max(8)).max(30),
+  translateInbound: z.boolean(),
+  translateOutbound: z.boolean(),
 });
 export type TranslationSettingsInput = z.infer<typeof TranslationSettingsInput>;
 

@@ -18,7 +18,11 @@ export interface ScheduledReplyRow {
   author_name: string | null;
   author_email: string | null;
   body: string;
-  request: { attachmentIds?: string[]; channel?: string | null; cc?: string[]; attribution?: string | null; noteId?: string };
+  request: {
+    attachmentIds?: string[]; channel?: string | null; cc?: string[]; attribution?: string | null; noteId?: string;
+    /** False sends the reply as written. */
+    translate?: boolean;
+  };
   source: "composer" | "discord_promote" | "note";
   discord_message_id: string | null;
   send_at: Date;
@@ -208,6 +212,7 @@ async function deliverClaimed(row: ScheduledReplyRow, log: Log): Promise<{ messa
             attachmentIds: row.request.attachmentIds,
             channel: row.request.channel ?? null,
             cc: row.request.cc,
+            translate: row.request.translate,
             // A retry after a crash finds the message already recorded and doesn't send it twice.
             idempotencyKey: `scheduled:${row.id}`,
             author: { userId: row.author_id, name: row.author_name, email: row.author_email },

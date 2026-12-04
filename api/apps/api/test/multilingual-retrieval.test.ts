@@ -77,7 +77,7 @@ async function main() {
   const ask = (q: string) => suggestForQuery(A, q, { audience: "public", forceScope: ["kb"] });
 
   try {
-    await putTranslationSettings(A, { workspaceLocale: "en", autoTranslate: false });
+    await putTranslationSettings(A, { workspaceLocale: "en", teamLocales: [], translateInbound: false, translateOutbound: false });
     await ensureKbCollection();
     articleId = (await createArticle(A, "MLRETSUB subscription", "To cancel your MLRETSUB subscription, open Billing and click Cancel plan.", null, { visibility: "public" })).id;
 
