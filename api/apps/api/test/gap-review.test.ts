@@ -8,7 +8,7 @@ process.env.MODEL_KEY_SECRET = process.env.MODEL_KEY_SECRET || "test-model-key-s
 
 const gr = await import("../src/gap-review.js");
 const { getGapSettings, putGapSettings, runGapReviewSweep, listKnowledgeGaps, updateKnowledgeGap } = await import("../src/gaps.js");
-const { getModelConfig, putModelConfig } = await import("../src/modelconfig.js");
+const { hasHostedModel, useBuiltInModel, useHostedModel } = await import("./model-support.js");
 const { ingestInbound } = await import("../src/ingest.js");
 const { listTraces } = await import("../src/trace.js");
 const { suggestForQuery } = await import("../src/copilot.js");
@@ -34,7 +34,7 @@ async function main() {
     database: process.env.DB_NAME, user: process.env.DB_SUPER_USER, password: process.env.DB_SUPER_PASSWORD, max: 1,
   });
   superPool.on("error", () => {});
-  if ((await getModelConfig(A)).provider !== "managed") throw new Error("TestCo has a hosted model, which this test would overwrite");
+  if (await hasHostedModel(A)) throw new Error("TestCo has a hosted model, which this test would overwrite");
 
   const calls: Array<{ step: string; user: string }> = [];
   const realFetch = globalThis.fetch;
@@ -157,18 +157,18 @@ async function main() {
     check("the review is off by default", (await getGapSettings(A)).enabled === false);
     const refused = await putGapSettings(A, { enabled: true }).then(() => null, (e: Error) => e.message);
     check("the review cannot be switched on without a hosted model", refused !== null && (await getGapSettings(A)).enabled === false, refused);
-    await putModelConfig(A, { provider: "anthropic", endpoint: ENDPOINT, model: "gap-model", apiKey: "k" });
+    await useHostedModel(A, { kind: "anthropic", endpoint: ENDPOINT, model: "gap-model" });
     const fresh = await conversation("before switching on", "Q:routing KIND:docs_missing");
     await runGapReviewSweep();
     check("nothing is reviewed while the review is off", !(await review(fresh)) && calls.length === 0);
     await superPool.query("DELETE FROM tickets WHERE id = $1", [fresh]);
     check("the review switches on", (await putGapSettings(A, { enabled: true })).enabled && (await getGapSettings(A)).enabled);
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     const modelless = await conversation("without a model", "Q:routing KIND:docs_missing");
     await runGapReviewSweep();
     check("a workspace without a hosted model is skipped without a claim", !(await review(modelless)) && calls.length === 0);
     await superPool.query("DELETE FROM tickets WHERE id = $1", [modelless]);
-    await putModelConfig(A, { provider: "anthropic", endpoint: ENDPOINT, model: "gap-model", apiKey: "k" });
+    await useHostedModel(A, { kind: "anthropic", endpoint: ENDPOINT, model: "gap-model" });
 
     // ---- The sweep reviews closed conversations and merges repeats ----
     const routing1 = await conversation("routing one", "Q:routing KIND:docs_missing");
@@ -350,7 +350,7 @@ async function main() {
 
     // ---- An answer without sources records no gap ----
     const gapsBefore = Number((await superPool.query("SELECT count(*) FROM knowledge_gaps WHERE tenant_id = $1", [A])).rows[0].count);
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     await suggestForQuery(A, `GAPTEST ${RUN} zorblax flux capacitor nobody documents`, { audience: "public" });
     await new Promise((r) => setTimeout(r, 300));
     const gapsAfter = Number((await superPool.query("SELECT count(*) FROM knowledge_gaps WHERE tenant_id = $1", [A])).rows[0].count);
@@ -364,7 +364,7 @@ async function main() {
     check("re-running the migrations keeps the gaps", Number((await superPool.query("SELECT count(*) FROM knowledge_gaps WHERE tenant_id = $1", [A])).rows[0].count) === kept);
   } finally {
     globalThis.fetch = realFetch;
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     await superPool.query("DELETE FROM gap_settings WHERE tenant_id = $1", [A]);
     await superPool.query("DELETE FROM gap_reviews WHERE tenant_id = $1 AND ticket_id = ANY($2::uuid[])", [A, parked]);
     await superPool.query(

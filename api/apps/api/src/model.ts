@@ -9,6 +9,7 @@
 // so a customer's "thanks, that fixed it!" doesn't sit forever in Needs-reply, and
 // an agent's "let me look into it" keeps the ball on our side.
 
+import { setTimeout as delay } from "node:timers/promises";
 import { requireEnv } from "./env.js";
 import { DRAFT_OUTCOMES_SYSTEM, NO_SOURCES_SYSTEM } from "./ai-outcome.js";
 
@@ -286,12 +287,12 @@ export function clip(text: string, max: number): string {
 // ---- Hosted chat driver (bring-your-own) --------------------------------
 // A real LLM behind the drafts, reached over HTTP with per-tenant credentials
 // (resolved in modelconfig.ts). Two wire shapes: OpenAI-compatible /chat/completions
-// (provider openai | custom-endpoint) and Anthropic /messages. whose-turn stays on
+// (provider openai | google | custom-endpoint) and Anthropic /messages. whose-turn stays on
 // the deterministic rule baseline — it's cheap and sits in the ingest hot path; only
 // draftReply calls the network. Any failure THROWS so the caller degrades to the
 // extractive rule draft: a bad key or a quota wall never breaks the assist.
 
-export type ChatProvider = "openai" | "anthropic" | "custom";
+export type ChatProvider = "openai" | "anthropic" | "google" | "custom";
 
 export interface ChatModelOptions {
   provider: ChatProvider;
@@ -326,6 +327,30 @@ const ANTHROPIC_DRAFT_MAX_TOKENS = 8000;
 const REASONING_MAX_TOKENS = 8000;
 // An OpenAI account also lists embedding, audio and image models, which can't draft a reply.
 const NOT_A_CHAT_MODEL = /embedding|whisper|tts|audio|realtime|transcribe|dall-e|image|moderation|davinci|babbage/i;
+// Google also lists its media, live, robotics and agent models.
+const NOT_A_GOOGLE_CHAT_MODEL = /banana|imagen|veo|lyria|aqa|live|robotics|computer-use|antigravity|deep-research|genie/i;
+const GOOGLE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai";
+
+// A rate-limited or overloaded provider gets one retry, after the wait it asks for or RETRY_DEFAULT_MS.
+// A longer wait than RETRY_MAX_WAIT_MS fails at once, as nobody waits that long for a draft.
+const RETRY_STATUSES = new Set([429, 503, 529]);
+const RETRY_DEFAULT_MS = 2_000;
+const RETRY_MAX_WAIT_MS = 8_000;
+
+/** The wait that a refused request names in its headers or, for Google, in its body. Null when it names none. */
+export function retryWaitMs(headers: Headers, body: string): number | null {
+  const ms = Number(headers.get("retry-after-ms"));
+  if (ms > 0) return ms;
+  const after = headers.get("retry-after");
+  if (after) {
+    const seconds = Number(after);
+    if (Number.isFinite(seconds)) return seconds * 1000;
+    const at = Date.parse(after);
+    if (!Number.isNaN(at)) return Math.max(0, at - Date.now());
+  }
+  const google = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body);
+  return google ? Number(google[1]) * 1000 : null;
+}
 
 /** The fixed parts of the draft prompt, for the settings page that shows the whole prompt. */
 export const DRAFT_PROMPT_PARTS = { always: DRAFT_SYSTEM, answerForms: DRAFT_OUTCOMES_SYSTEM, noSources: NO_SOURCES_SYSTEM };
@@ -395,9 +420,11 @@ export class HttpChatModelDriver implements ModelServingDriver {
     return this.effort ? { thinking: { type: "adaptive" }, output_config: { effort: this.effort } } : {};
   }
 
-  // OpenAI's reasoning models, the only ones that take a thinking level, reject max_tokens and a set temperature.
-  // A custom OpenAI-compatible endpoint never gets a level, as its support for one is unknown.
+  // OpenAI's reasoning models reject max_tokens and a set temperature. Gemini models always think, so they get the larger limit.
   private openaiLimits(maxTokens?: number): Record<string, unknown> {
+    if (this.opts.provider === "google") {
+      return { max_completion_tokens: Math.max(REASONING_MAX_TOKENS, maxTokens ?? 0), ...(this.effort ? { reasoning_effort: this.effort } : {}) };
+    }
     if (this.effort && this.opts.provider === "openai") {
       return { max_completion_tokens: Math.max(REASONING_MAX_TOKENS, maxTokens ?? 0), reasoning_effort: this.effort };
     }
@@ -483,16 +510,14 @@ export class HttpChatModelDriver implements ModelServingDriver {
     const t = setTimeout(() => ctrl.abort(), 8000);
     try {
       const anthropic = this.opts.provider === "anthropic";
-      const res = await fetch(`${this.base()}/models${anthropic ? "?limit=1000" : ""}`, {
-        signal: ctrl.signal,
-        headers: anthropic
-          ? { "x-api-key": this.opts.apiKey, "anthropic-version": "2023-06-01" }
-          : { authorization: `Bearer ${this.opts.apiKey}` },
-      });
+      const res = await fetch(`${this.base()}/models${anthropic ? "?limit=1000" : ""}`, { signal: ctrl.signal, headers: this.headers() });
       if (!res.ok) return [];
       const data = (await res.json()) as { data?: Array<{ id?: unknown }> };
       const ids = (data.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === "string");
-      return this.opts.provider === "openai" ? ids.filter((id) => !NOT_A_CHAT_MODEL.test(id)) : ids;
+      if (this.opts.provider === "openai") return ids.filter((id) => !NOT_A_CHAT_MODEL.test(id));
+      if (this.opts.provider !== "google") return ids;
+      // Google lists its models as "models/<id>", and its chat endpoint takes the bare id.
+      return ids.map((id) => id.replace(/^models\//, "")).filter((id) => !NOT_A_CHAT_MODEL.test(id) && !NOT_A_GOOGLE_CHAT_MODEL.test(id));
     } catch {
       return [];
     } finally {
@@ -502,7 +527,29 @@ export class HttpChatModelDriver implements ModelServingDriver {
 
   private base(): string {
     if (this.opts.endpoint) return this.opts.endpoint.replace(/\/+$/, "");
+    if (this.opts.provider === "google") return GOOGLE_ENDPOINT;
     return this.opts.provider === "anthropic" ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1";
+  }
+
+  private headers(): Record<string, string> {
+    return this.opts.provider === "anthropic"
+      ? { "content-type": "application/json", "x-api-key": this.opts.apiKey, "anthropic-version": "2023-06-01" }
+      : { "content-type": "application/json", authorization: `Bearer ${this.opts.apiKey}` };
+  }
+
+  /** POSTs `body` to the provider and returns its response once it is ok, retrying once when the provider is busy. */
+  private async post(path: string, body: Record<string, unknown>, signal: AbortSignal, label: string): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${this.base()}${path}`, { method: "POST", signal, headers: this.headers(), body: JSON.stringify(body) });
+      if (res.ok) return res;
+      const text = await res.text().catch(() => "");
+      const wait = retryWaitMs(res.headers, text) ?? RETRY_DEFAULT_MS;
+      // Google's used-up daily quota and OpenAI's used-up credit are 429s too, and a retry can't succeed.
+      if (attempt > 0 || !RETRY_STATUSES.has(res.status) || wait > RETRY_MAX_WAIT_MS || /PerDay|insufficient_quota/.test(text)) {
+        throw new Error(`${label} ${res.status}: ${clip(text, 200)}`);
+      }
+      await delay(wait, undefined, { signal });
+    }
   }
 
   private async openaiCompatible(
@@ -512,20 +559,14 @@ export class HttpChatModelDriver implements ModelServingDriver {
     signal: AbortSignal,
     maxTokens?: number,
   ): Promise<{ text: string; tokensIn?: number; tokensOut?: number; truncated: boolean }> {
-    const res = await fetch(`${this.base()}/chat/completions`, {
-      method: "POST",
-      signal,
-      headers: { "content-type": "application/json", authorization: `Bearer ${this.opts.apiKey}` },
-      body: JSON.stringify({
-        model: this.opts.model,
-        ...this.openaiLimits(maxTokens),
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: openaiUserContent(user, images) },
-        ],
-      }),
-    });
-    if (!res.ok) throw new Error(`chat ${res.status}: ${clip(await res.text(), 200)}`);
+    const res = await this.post("/chat/completions", {
+      model: this.opts.model,
+      ...this.openaiLimits(maxTokens),
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: openaiUserContent(user, images) },
+      ],
+    }, signal, "chat");
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -544,23 +585,13 @@ export class HttpChatModelDriver implements ModelServingDriver {
     images: DraftImage[] | undefined,
     signal: AbortSignal,
   ): Promise<{ text: string; tokensIn?: number; tokensOut?: number; truncated: boolean }> {
-    const res = await fetch(`${this.base()}/messages`, {
-      method: "POST",
-      signal,
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": this.opts.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: this.opts.model,
-        max_tokens: ANTHROPIC_DRAFT_MAX_TOKENS,
-        ...this.anthropicEffort(),
-        system,
-        messages: [{ role: "user", content: anthropicUserContent(user, images) }],
-      }),
-    });
-    if (!res.ok) throw new Error(`anthropic ${res.status}: ${clip(await res.text(), 200)}`);
+    const res = await this.post("/messages", {
+      model: this.opts.model,
+      max_tokens: ANTHROPIC_DRAFT_MAX_TOKENS,
+      ...this.anthropicEffort(),
+      system,
+      messages: [{ role: "user", content: anthropicUserContent(user, images) }],
+    }, signal, "anthropic");
     const data = (await res.json()) as {
       content?: Array<{ text?: string }>;
       stop_reason?: string;
@@ -579,7 +610,7 @@ export class HttpChatModelDriver implements ModelServingDriver {
   /** Yield decoded SSE `data:` payload strings from a fetch Response body, reassembling
    *  partial chunks across reads. Comment lines and non-data fields are skipped. */
   private async *sseData(res: Response, label: string): AsyncIterable<string> {
-    if (!res.ok || !res.body) throw new Error(`${label} ${res.status}: ${clip(await res.text().catch(() => ""), 200)}`);
+    if (!res.body) throw new Error(`${label} ${res.status}: empty response`);
     const decoder = new TextDecoder();
     let buf = "";
     // undici's Response.body is async-iterable (Uint8Array chunks).
@@ -600,23 +631,14 @@ export class HttpChatModelDriver implements ModelServingDriver {
     images: DraftImage[] | undefined,
     signal: AbortSignal,
   ): AsyncIterable<{ delta?: string; tokensIn?: number; tokensOut?: number }> {
-    const res = await fetch(`${this.base()}/messages`, {
-      method: "POST",
-      signal,
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": this.opts.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: this.opts.model,
-        max_tokens: ANTHROPIC_DRAFT_MAX_TOKENS,
-        ...this.anthropicEffort(),
-        system,
-        stream: true,
-        messages: [{ role: "user", content: anthropicUserContent(user, images) }],
-      }),
-    });
+    const res = await this.post("/messages", {
+      model: this.opts.model,
+      max_tokens: ANTHROPIC_DRAFT_MAX_TOKENS,
+      ...this.anthropicEffort(),
+      system,
+      stream: true,
+      messages: [{ role: "user", content: anthropicUserContent(user, images) }],
+    }, signal, "anthropic");
     for await (const data of this.sseData(res, "anthropic")) {
       if (!data || data === "[DONE]") continue;
       let ev: {
@@ -646,21 +668,16 @@ export class HttpChatModelDriver implements ModelServingDriver {
     images: DraftImage[] | undefined,
     signal: AbortSignal,
   ): AsyncIterable<{ delta?: string; tokensIn?: number; tokensOut?: number }> {
-    const res = await fetch(`${this.base()}/chat/completions`, {
-      method: "POST",
-      signal,
-      headers: { "content-type": "application/json", authorization: `Bearer ${this.opts.apiKey}` },
-      body: JSON.stringify({
-        model: this.opts.model,
-        ...this.openaiLimits(),
-        stream: true,
-        stream_options: { include_usage: true },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: openaiUserContent(user, images) },
-        ],
-      }),
-    });
+    const res = await this.post("/chat/completions", {
+      model: this.opts.model,
+      ...this.openaiLimits(),
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: openaiUserContent(user, images) },
+      ],
+    }, signal, "chat");
     for await (const data of this.sseData(res, "chat")) {
       if (!data || data === "[DONE]") continue;
       let ev: {

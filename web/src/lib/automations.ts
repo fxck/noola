@@ -103,9 +103,10 @@ export interface AgentConfig {
   instructions?: string;
   tools?: ActionType[];
   maxSteps?: number;
-  /** Per-node model override (dogfood L0-F2). Swaps the model name within the tenant's hosted
-   *  provider/key; blank = the tenant default. No effect on a managed-baseline tenant. */
+  /** Per-node model override. Blank runs the workspace default, and it has no effect without a hosted model. */
   model?: string;
+  /** The provider that `model` runs on. Without one, the model runs on the General job's provider. */
+  providerId?: string;
 }
 
 // The action types an agent node may be granted as tools.

@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 import { authPool, withTenant } from "@repo/db";
 import { putBuffer } from "../storage.js";
 import {
-  ModelConfigInput, AutoreplyPolicyInput, DiscordLinkInput, DiscordBotInput, EmailLinkInput, SlackConnectionInput,
+  ModelProviderInput, ModelProviderPatch, ModelJobsInput, AutoreplyPolicyInput, DiscordLinkInput, DiscordBotInput, EmailLinkInput, SlackConnectionInput,
   TranslationSettingsInput, DocsSearchSettingsInput, SpamSettingsInput, GapSettingsInput, TagRulesConfigInput, ClassificationConfigInput, DiscordMirrorConfigInput, DiscordChannelsConfigInput,
 } from "@repo/contracts";
 import { tenanted } from "../http/tenant.js";
-import { getModelConfig, listAvailableModels, putModelConfig, testModelConfig } from "../modelconfig.js";
+import {
+  addModelProvider, deleteModelProvider, getModelSettings, listAllModels, listProviderModels, putModelJobs, testModelConfig, updateModelProvider,
+} from "../modelconfig.js";
 import { getAiOverview } from "../ai-overview.js";
 import {
   getPolicy, putPolicy, listDecisionsForTicket, listQueue, sendQueued, dismissQueued,
@@ -72,23 +74,47 @@ export default async function settingsRoutes(app: FastifyInstance): Promise<void
   // last eval + 7-day activity, read-only (viewer+).
   app.get("/ai/overview", tenanted(async (tenantId) => ({ overview: await getAiOverview(tenantId) })));
 
-  // ---- Settings: BYO per-tenant model config -------------------------------
-  app.get("/settings/model", tenanted(async (tenantId) => getModelConfig(tenantId)));
-
-  app.put("/settings/model", tenanted(async (tenantId, req, reply) => {
-    const parsed = ModelConfigInput.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
+  // ---- Settings: the model providers and the model that each AI job runs on ----
+  // A model call that fails with a status code is answered with that code and its message.
+  const modelCall = <T>(fn: () => Promise<T>) => async (reply: { code: (n: number) => { send: (b: unknown) => unknown } }) => {
     try {
-      return await putModelConfig(tenantId, parsed.data);
+      return await fn();
     } catch (e) {
-      const status = (e as { statusCode?: number }).statusCode ?? 500;
+      const status = (e as { statusCode?: number }).statusCode;
+      if (!status) throw e;
       return reply.code(status).send({ error: (e as Error).message });
     }
+  };
+  const providerId = (req: { params: unknown }) => (req.params as { id: string }).id;
+
+  app.get("/settings/model", tenanted(async (tenantId) => getModelSettings(tenantId)));
+  app.post("/settings/model/providers", tenanted(async (tenantId, req, reply) => {
+    const parsed = ModelProviderInput.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
+    return modelCall(() => addModelProvider(tenantId, parsed.data))(reply);
+  }));
+  app.patch("/settings/model/providers/:id", tenanted(async (tenantId, req, reply) => {
+    const parsed = ModelProviderPatch.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
+    return modelCall(() => updateModelProvider(tenantId, providerId(req), parsed.data))(reply);
+  }));
+  app.delete("/settings/model/providers/:id", tenanted(async (tenantId, req, reply) =>
+    modelCall(async () => {
+      await deleteModelProvider(tenantId, providerId(req));
+      return { ok: true };
+    })(reply)));
+  app.get("/settings/model/providers/:id/models", tenanted(async (tenantId, req, reply) =>
+    modelCall(async () => ({ models: await listProviderModels(tenantId, providerId(req)) }))(reply)));
+  app.put("/settings/model/jobs", tenanted(async (tenantId, req, reply) => {
+    const parsed = ModelJobsInput.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
+    return modelCall(() => putModelJobs(tenantId, parsed.data))(reply);
   }));
 
-  // Live reachability probe for the tenant's saved config (a tiny draft round-trip).
+  // A tiny request on each job's saved model.
   app.post("/settings/model/test", tenanted(async (tenantId) => testModelConfig(tenantId)));
-  app.get("/settings/model/available", tenanted(async (tenantId) => ({ models: await listAvailableModels(tenantId) })));
+  // Every provider's models, for the model picker of an automation's AI agent step.
+  app.get("/settings/model/available", tenanted(async (tenantId) => ({ providers: await listAllModels(tenantId) })));
 
   // ---- Settings: translation (Wave 4) --------------------------------------
   // The workspace language and translation of conversations for the team. Language detection and the language analytics run regardless.

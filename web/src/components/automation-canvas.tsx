@@ -117,6 +117,8 @@ import {
 } from "@/components/item-fields";
 import { type Draft, type XY, deriveGraph, nodePos } from "@/lib/automation-draft";
 import { API_URL } from "@/lib/api";
+import { type AvailableProvider, MODEL_SUGGESTIONS, fetchAvailableModels } from "@/lib/settings";
+import { ModelCombobox } from "@/components/model-combobox";
 
 interface Opt {
   value: string;
@@ -1441,6 +1443,21 @@ function BranchEditor({ conditions, setConditions }: { conditions: Conditions; s
 function AgentEditor({ agent, setAgent }: { agent: AgentConfig; setAgent: (patch: Partial<AgentConfig>) => void }) {
   const tools = agent.tools ?? ["reply", "set_status"];
   const toggleTool = (t: ActionType) => setAgent({ tools: tools.includes(t) ? tools.filter((x) => x !== t) : [...tools, t] });
+  // Stays null when the list fails to load, so a bound provider is never reported as removed.
+  const [providers, setProviders] = useState<AvailableProvider[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchAvailableModels()
+      .then((list) => live && setProviders(list))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const groups = (providers ?? []).map((p) => ({ id: p.id, label: p.label, models: p.models.length ? p.models : MODEL_SUGGESTIONS[p.kind] }));
+  const model = (agent.model ?? "").trim();
+  const bound = agent.providerId ? providers?.find((p) => p.id === agent.providerId) : undefined;
+  const providerGone = !!agent.providerId && providers !== null && !bound;
   return (
     <div>
       <p className="mb-2 text-xs text-muted-foreground">A model reads the ticket and picks actions in a loop until it's done. Needs a hosted model in <span className="font-medium text-foreground">AI &amp; Model</span>.</p>
@@ -1458,13 +1475,27 @@ function AgentEditor({ agent, setAgent }: { agent: AgentConfig; setAgent: (patch
       <label className="mt-3 block text-xs font-medium text-muted-foreground">Max steps</label>
       <Input type="number" min={1} max={8} className="mt-1 w-24" value={agent.maxSteps ?? 4} onChange={(e) => setAgent({ maxSteps: Math.min(8, Math.max(1, Number(e.target.value) || 4)) })} />
       <label className="mt-3 block text-xs font-medium text-muted-foreground">Model <span className="font-normal">(optional)</span></label>
-      <Input
+      <ModelCombobox
         className="mt-1"
-        placeholder="Workspace default"
         value={agent.model ?? ""}
-        onChange={(e) => setAgent({ model: e.target.value })}
+        onChange={(next, picked) => {
+          if (picked) setAgent({ model: next, providerId: picked });
+          else if (!next.trim()) setAgent({ model: next, providerId: undefined });
+          else setAgent({ model: next });
+        }}
+        groups={groups}
+        selectedGroup={agent.providerId ?? null}
+        placeholder="Workspace default"
       />
-      <p className="mt-1 text-micro text-muted-foreground">Override the model just for this node — e.g. a cheaper model to triage, a stronger one to draft. Uses your hosted provider &amp; key; blank keeps the workspace default.</p>
+      {model && providerGone && (
+        <p className="mt-1 text-micro text-amber-600 dark:text-amber-400">This model's provider was removed, so it runs on the General job's provider.</p>
+      )}
+      {model && !agent.providerId && <p className="mt-1 text-micro text-muted-foreground">Runs on the General job's provider.</p>}
+      {model && bound && <p className="mt-1 text-micro text-muted-foreground">Runs on {bound.label}.</p>}
+      <p className="mt-1 text-micro text-muted-foreground">
+        Override the model just for this node - e.g. a cheaper model to triage, a stronger one to draft. Pick a model to run it on that provider.
+        Clear the field to go back to the workspace default.
+      </p>
     </div>
   );
 }

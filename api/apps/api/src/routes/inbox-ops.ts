@@ -168,12 +168,12 @@ export default async function inboxOpsRoutes(app: FastifyInstance): Promise<void
   app.post("/tickets/:id/agent-run", tenanted(async (tenantId, req, reply) => {
     const parsed = AgentRunInput.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
-    const { instructions, tools, maxSteps, live, model } = parsed.data;
+    const { instructions, tools, maxSteps, live, model, providerId } = parsed.data;
     const need = EFFECT_MIN_ROLE[agentToolsEffect(tools)];
     if (!roleAtLeast(req.session?.role, need)) {
       return reply.code(403).send({ error: `Running an AI agent with these tools needs the ${need} role or higher.` });
     }
-    const out = await runTicketAgent(tenantId, (req.params as { id: string }).id, { instructions, tools, maxSteps, model }, { dryRun: !live });
+    const out = await runTicketAgent(tenantId, (req.params as { id: string }).id, { instructions, tools, maxSteps, model, providerId }, { dryRun: !live });
     if (!out) return reply.code(404).send({ error: "ticket not found" });
     const o = out.output as { steps?: string[]; actions?: unknown[]; runId?: string | null };
     return { live: !!live, runId: o.runId ?? null, steps: o.steps ?? [], actions: out.results.map((r) => ({ type: r.type, ok: r.ok, detail: r.detail })) };

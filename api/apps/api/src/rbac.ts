@@ -47,7 +47,12 @@ export function roleAtLeast(role: string | undefined | null, min: string): boole
 // management. GET siblings stay readable by agents — only the mutating/admin actions are here.
 export const ADMIN_ROUTES = new Set<string>([
   // Settings / policy
-  "PUT /settings/model",
+  "POST /settings/model/providers",
+  "PATCH /settings/model/providers/:id",
+  "DELETE /settings/model/providers/:id",
+  "PUT /settings/model/jobs",
+  // The test spends requests from the provider's quota, which can be a few dozen a day.
+  "POST /settings/model/test",
   "PUT /settings/docs-search",
   "PUT /settings/spam",
   "PUT /settings/gaps",
