@@ -1784,8 +1784,8 @@ export function ArticleEditor({
         </Button>
       </header>
 
-      {/* the document — one scroll surface, one 72ch measure for title and body;
-          no fixed toolbar (markdown shortcuts + the selection toolbar carry formatting) */}
+      {/* The document is one scroll surface with one 72ch measure for title and body.
+          The editor's toolbar sticks to its top. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[72ch] px-6 pt-10">
           <Input
@@ -1851,9 +1851,9 @@ export function ArticleEditor({
           initialMarkdown={editorInitial.current}
           editorRef={editorRef}
           onChange={setBody}
-          placeholder="Write — Markdown works: ## heading, - list, > quote. Select text to format."
+          placeholder="Write - Markdown works at the start of a line: ## heading, - list, > quote, ``` code."
           ariaLabel="Article body"
-          toolbar={false}
+          markdownToggle
           minHeight={480}
         />
         {error && <p className="mx-auto w-full max-w-[72ch] px-6 text-sm text-destructive">{error}</p>}

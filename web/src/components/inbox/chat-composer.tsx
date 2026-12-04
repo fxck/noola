@@ -27,14 +27,15 @@ import { $isListNode } from "@lexical/list";
 import { EDITOR_NODES, MD_TRANSFORMERS, editorTheme, onEditorError } from "@/components/editor/config";
 import { SelectionToolbar, LinkEditorPlugin } from "@/components/editor/plugins";
 import { CodeHighlightPlugin } from "@/components/editor/code-highlight";
+import { CodeLanguagePlugin } from "@/components/editor/code-language-picker";
+import { LineShortcutsPlugin } from "@/components/editor/line-shortcuts";
 import { cn } from "@/lib/utils";
 
 // The inbox reply composer's rich-text input: the same Lexical node set +
 // markdown pipeline as the document editor (a reply IS markdown, rendered back
 // by MessageBubble's <ArticleBody>), but at chat scale and chat chrome —
 // borderless like the Textarea it replaced, quiet until you engage it. Formatting
-// is FLOATING like the KB editor's clean mode (rich-text-editor.tsx toolbar=false):
-// the selection bubble + anchored link card + markdown shortcuts carry it, with NO
+// is FLOATING: the selection bubble + anchored link card + markdown shortcuts carry it, with NO
 // persistent format row — so the composer keeps a fixed rest height and the
 // Reply ↔ Internal note toggle never moves under the cursor.
 
@@ -283,6 +284,8 @@ export function ChatComposer({
           <ListPlugin />
           <LinkPlugin />
           <CodeHighlightPlugin />
+          <CodeLanguagePlugin />
+          <LineShortcutsPlugin />
           <MarkdownShortcutPlugin transformers={MD_TRANSFORMERS} />
           <OnChangePlugin onChange={handleChange} ignoreSelectionChange />
           <SelectionToolbar />
