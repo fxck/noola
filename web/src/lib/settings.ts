@@ -1,57 +1,62 @@
 import { api } from "@/lib/api";
 
-// AI & Model settings client — a tenant configures which LLM provider drafts
-// replies. The stored API key is write-only: the server never returns it, only
-// `hasKey` (whether one is on file). Tenant is server-authoritative from the token.
+// AI & Model settings client: a workspace's model providers and the provider, model and level of each AI job.
+// A provider's API key is write-only - the server never returns it, and every provider has one.
 
-export type ModelProvider = "managed" | "openai" | "anthropic" | "custom";
+export type ProviderKind = "anthropic" | "openai" | "google" | "custom";
 
-/** What the model is used for. Answers is the default for the other two jobs. */
-export type ModelJob = "answers" | "search" | "general";
+export type ModelJob = "answers" | "search" | "general" | "translation";
+
+export const MODEL_JOBS: readonly ModelJob[] = ["answers", "search", "general", "translation"];
 
 export const MODEL_JOB_LABELS: Record<ModelJob, string> = {
   answers: "Answers",
-  search: "Search & translation",
+  search: "Search",
   general: "General",
+  translation: "Translation",
 };
 
-export interface ModelSettings {
-  provider: ModelProvider;
-  /** OpenAI-compatible base URL — only meaningful for the "custom" provider. */
+export interface ModelProvider {
+  id: string;
+  kind: ProviderKind;
+  label: string;
+  /** The OpenAI-compatible base URL of a custom provider. */
   endpoint: string | null;
-  /** The answers model, e.g. "gpt-4o-mini" / "claude-sonnet-5-5" / a custom id. */
-  model: string | null;
-  /** Whether an encrypted key is stored. The key itself is never returned. */
-  hasKey: boolean;
-  /** The answers job's thinking level. Null runs the model at its own default. */
-  effort: string | null;
-  /** A job with neither a model nor a level of its own uses the answers model and level.
-   *  With only a level it runs the answers model at that level, with only a model it runs that model at its default. */
-  searchModel: string | null;
-  searchEffort: string | null;
-  generalModel: string | null;
-  generalEffort: string | null;
 }
 
-/**
- * PUT body. `apiKey` is write-only: omit or send "" to keep the existing key,
- * send a non-empty value to replace it. `provider: "managed"` clears the config.
- * For the job fields, omitted keeps the saved value and null clears it.
- */
-export interface ModelSettingsInput {
-  provider: ModelProvider;
+export interface ModelJobSetting {
+  providerId: string;
+  model: string;
+  /** Null runs the model at its own default. */
+  effort: string | null;
+}
+
+/** A null search or general job uses answers, a null translation job uses search, and a null answers job the built-in assistant. */
+export type ModelJobs = Record<ModelJob, ModelJobSetting | null>;
+
+export interface ModelSettings {
+  providers: ModelProvider[];
+  jobs: ModelJobs;
+}
+
+export interface ModelProviderInput {
+  kind: ProviderKind;
+  label?: string;
   endpoint?: string;
-  model?: string;
+  apiKey: string;
+}
+
+/** An omitted field keeps its value. */
+export interface ModelProviderPatch {
+  label?: string;
+  endpoint?: string;
   apiKey?: string;
-  effort?: string | null;
-  searchModel?: string | null;
-  searchEffort?: string | null;
-  generalModel?: string | null;
-  generalEffort?: string | null;
 }
 
 export interface ModelJobTest {
   job: ModelJob;
+  /** The provider's label. */
+  provider: string;
   model: string;
   effort: string | null;
   ok: boolean;
@@ -61,15 +66,22 @@ export interface ModelJobTest {
 export interface ModelTestResult {
   ok: boolean;
   error?: string;
-  /** The answers job, plus each job whose model or level differs from the answers job. Empty for the built-in model. */
+  /** One entry per distinct provider, model and level. Empty for the built-in assistant. */
   jobs: ModelJobTest[];
 }
 
-/** The thinking levels each provider accepts. Mirrors the server's PROVIDER_EFFORTS. */
-export const PROVIDER_EFFORTS: Record<ModelProvider, readonly string[]> = {
-  managed: [],
-  openai: ["low", "medium", "high"],
+export interface AvailableProvider {
+  id: string;
+  label: string;
+  kind: ProviderKind;
+  models: string[];
+}
+
+/** The thinking levels each provider kind accepts. Mirrors the server's PROVIDER_EFFORTS. */
+export const PROVIDER_EFFORTS: Record<ProviderKind, readonly string[]> = {
   anthropic: ["low", "medium", "high"],
+  openai: ["low", "medium", "high"],
+  google: ["low", "medium", "high"],
   custom: [],
 };
 
@@ -83,27 +95,30 @@ export function effortLabel(effort: string): string {
   return EFFORT_LABELS[effort] ?? effort;
 }
 
-export const PROVIDER_OPTIONS: { value: ModelProvider; label: string }[] = [
-  { value: "managed", label: "Built-in assistant (managed)" },
-  { value: "openai", label: "OpenAI" },
-  { value: "anthropic", label: "Anthropic" },
-  { value: "custom", label: "Custom (OpenAI-compatible)" },
-];
+export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  custom: "Custom OpenAI-compatible",
+};
 
-/** Sensible model default/placeholder per provider. */
-export const MODEL_PLACEHOLDER: Record<ModelProvider, string> = {
-  managed: "",
-  openai: "gpt-4o-mini",
+/** The name the server gives a provider added without one. */
+export const PROVIDER_DEFAULT_NAMES: Record<ProviderKind, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  custom: "Custom",
+};
+
+export const MODEL_PLACEHOLDER: Record<ProviderKind, string> = {
   anthropic: "claude-opus-5-5",
+  openai: "gpt-4o-mini",
+  google: "gemini-3.5-flash",
   custom: "e.g. llama-3.1-70b-instruct",
 };
 
-/** Per-provider model menu for the editable model combobox (D1). Free-text entry stays
- *  allowed — these are only a starting menu so a silent typo can't break every AI draft.
- *  Managed/custom have no fixed catalog, so the combobox falls back to plain free-text there. */
-export const MODEL_SUGGESTIONS: Record<ModelProvider, string[]> = {
-  managed: [],
-  openai: ["gpt-4o-mini", "gpt-4o", "gpt-4.1", "gpt-4.1-mini", "o4-mini", "o3"],
+/** The model menu of a provider whose key lists no models. Typing any other id stays allowed. */
+export const MODEL_SUGGESTIONS: Record<ProviderKind, string[]> = {
   anthropic: [
     "claude-opus-5-5",
     "claude-sonnet-5-5",
@@ -113,6 +128,8 @@ export const MODEL_SUGGESTIONS: Record<ModelProvider, string[]> = {
     "claude-sonnet-5",
     "claude-opus-4-8",
   ],
+  openai: ["gpt-4o-mini", "gpt-4o", "gpt-4.1", "gpt-4.1-mini", "o4-mini", "o3"],
+  google: ["gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-2.5-flash"],
   custom: [],
 };
 
@@ -122,37 +139,38 @@ export const MODEL_SUGGESTIONS: Record<ModelProvider, string[]> = {
 export const SETTINGS_PANEL = "mx-auto w-full max-w-3xl p-6";
 export const SETTINGS_PANEL_NARROW = "mx-auto w-full max-w-2xl p-6";
 
-export const DEFAULT_SETTINGS: ModelSettings = {
-  provider: "managed",
-  endpoint: null,
-  model: null,
-  hasKey: false,
-  effort: null,
-  searchModel: null,
-  searchEffort: null,
-  generalModel: null,
-  generalEffort: null,
-};
-
 export async function fetchModelSettings(): Promise<ModelSettings> {
   return api<ModelSettings>("/settings/model");
 }
 
-/** The models the saved provider serves the saved key. Empty until a key and model are saved, or when the provider doesn't list them. */
-export async function fetchAvailableModels(): Promise<string[]> {
-  return (await api<{ models: string[] }>("/settings/model/available")).models;
+export async function addModelProvider(input: ModelProviderInput): Promise<ModelProvider> {
+  return api<ModelProvider>("/settings/model/providers", { method: "POST", body: JSON.stringify(input) });
 }
 
-export async function saveModelSettings(input: ModelSettingsInput): Promise<ModelSettings> {
-  return api<ModelSettings>("/settings/model", {
-    method: "PUT",
-    body: JSON.stringify(input),
-  });
+export async function updateModelProvider(id: string, patch: ModelProviderPatch): Promise<ModelProvider> {
+  return api<ModelProvider>(`/settings/model/providers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
-/** Runs a live reachability probe against the currently SAVED config. The api()
- *  client sends an application/json content-type, so an explicit body is required —
- *  Fastify rejects an empty body under that content-type. */
+/** Refused with a 409 while a job runs on the provider. */
+export async function removeModelProvider(id: string): Promise<void> {
+  await api<{ ok: true }>(`/settings/model/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** The chat models that the provider's key can use. Empty when the key is wrong or the provider doesn't list them. */
+export async function fetchProviderModels(id: string): Promise<string[]> {
+  return (await api<{ models: string[] }>(`/settings/model/providers/${encodeURIComponent(id)}/models`)).models;
+}
+
+export async function saveModelJobs(jobs: ModelJobs): Promise<ModelSettings> {
+  return api<ModelSettings>("/settings/model/jobs", { method: "PUT", body: JSON.stringify(jobs) });
+}
+
+/** Every provider with its models, for the model picker of an automation's AI agent step. */
+export async function fetchAvailableModels(): Promise<AvailableProvider[]> {
+  return (await api<{ providers: AvailableProvider[] }>("/settings/model/available")).providers;
+}
+
+/** Sends a short request on each saved job's model. */
 export async function testModelSettings(): Promise<ModelTestResult> {
   return api<ModelTestResult>("/settings/model/test", { method: "POST", body: "{}" });
 }

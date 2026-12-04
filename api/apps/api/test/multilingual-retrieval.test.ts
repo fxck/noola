@@ -1,5 +1,5 @@
 import pg from "pg";
-import { getModelConfig, putModelConfig } from "../src/modelconfig.js";
+import { hasHostedModel, useBuiltInModel, useHostedModel } from "./model-support.js";
 import { createArticle, deleteArticle } from "../src/kb.js";
 import { ensureKbCollection } from "../src/search.js";
 import { keywords, mergeBest, suggestForQuery } from "../src/copilot.js";
@@ -45,7 +45,7 @@ async function main() {
     database: process.env.DB_NAME, user: process.env.DB_SUPER_USER, password: process.env.DB_SUPER_PASSWORD, max: 1,
   });
   superPool.on("error", () => {});
-  if ((await getModelConfig(A)).provider !== "managed") throw new Error("TestCo has a hosted model, which this test would overwrite");
+  if (await hasHostedModel(A)) throw new Error("TestCo has a hosted model, which this test would overwrite");
 
   let searchCalls = 0;
   const realFetch = globalThis.fetch;
@@ -85,7 +85,7 @@ async function main() {
     const untranslated = await ask(CZECH);
     check("without a model a Czech question finds nothing", untranslated.model === "grounding-guard", untranslated.model);
 
-    await putModelConfig(A, { provider: "custom", endpoint: ENDPOINT, model: "mlret-model", apiKey: "k" });
+    await useHostedModel(A, { kind: "custom", endpoint: ENDPOINT, model: "mlret-model" });
 
     const czech = await ask(CZECH);
     check("a Czech question finds the English article through its translation", czech.citations.some((c) => c.id === articleId), czech.citations);
@@ -118,11 +118,11 @@ async function main() {
     const cut = await translateArticle(A, { title: "Zrušení", body: "Text that the model stops short on. CUTOFF" }, "en");
     check("a part cut off at the output limit fails the translation", cut === null, cut);
 
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     check("without a model an article is not translated", (await translateArticle(A, { title: "Zrušení", body: "Text" }, "en")) === null);
   } finally {
     globalThis.fetch = realFetch;
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     await putTranslationSettings(A, settingsBefore);
     await putDocsSearchSettings(A, searchBefore);
     if (articleId) await deleteArticle(A, articleId);

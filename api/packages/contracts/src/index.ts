@@ -341,9 +341,10 @@ export const AgentRunInput = z.object({
   maxSteps: z.number().int().min(1).max(8).optional(),
   // Default is a SAFE dry run (tools report what they would do); live=true actually executes.
   live: z.boolean().optional(),
-  // Per-run model override (dogfood L0-F2). Swaps the model NAME within the tenant's hosted
-  // provider/key; a managed-baseline tenant ignores it (no hosted model to override).
+  /** The run's own model. A workspace without a hosted model ignores it. */
   model: z.string().max(120).optional(),
+  /** The provider that serves `model`. Without one the model runs on the general job's provider. */
+  providerId: z.guid().optional(),
 });
 export type AgentRunInput = z.infer<typeof AgentRunInput>;
 
@@ -472,21 +473,40 @@ export const UserRoutingInput = z.object({
 });
 export type UserRoutingInput = z.infer<typeof UserRoutingInput>;
 
-/** BYO per-tenant model config. `apiKey` is write-only (omit/empty keeps the stored
- *  key); provider "managed" clears the config back to the built-in baseline. */
-export const ModelConfigInput = z.object({
-  provider: z.enum(["managed", "openai", "anthropic", "custom"]),
+export const MODEL_PROVIDER_KINDS = ["anthropic", "openai", "google", "custom"] as const;
+export const MODEL_JOBS = ["answers", "search", "general", "translation"] as const;
+
+/** POST /settings/model/providers: a provider and its key. A custom provider needs its OpenAI-compatible endpoint, the others may set a proxy. */
+export const ModelProviderInput = z.object({
+  kind: z.enum(MODEL_PROVIDER_KINDS),
+  label: z.string().trim().min(1).max(60).optional(),
   endpoint: z.string().url().max(500).nullish(),
-  model: z.string().min(1).max(200).nullish(),
-  apiKey: z.string().max(1000).optional(),
-  /** Thinking levels and the search and general jobs' models. Omitted keeps the saved value, null clears it. */
-  effort: z.string().max(20).nullish(),
-  searchModel: z.string().max(200).nullish(),
-  searchEffort: z.string().max(20).nullish(),
-  generalModel: z.string().max(200).nullish(),
-  generalEffort: z.string().max(20).nullish(),
+  apiKey: z.string().trim().min(1).max(1000),
 });
-export type ModelConfigInput = z.infer<typeof ModelConfigInput>;
+export type ModelProviderInput = z.infer<typeof ModelProviderInput>;
+
+/** PATCH /settings/model/providers/:id. An omitted field keeps its value. */
+export const ModelProviderPatch = z.object({
+  label: z.string().trim().min(1).max(60).optional(),
+  endpoint: z.string().url().max(500).optional(),
+  apiKey: z.string().trim().min(1).max(1000).optional(),
+});
+export type ModelProviderPatch = z.infer<typeof ModelProviderPatch>;
+
+const ModelJobInput = z.object({
+  providerId: z.guid(),
+  model: z.string().trim().min(1).max(200),
+  effort: z.string().max(20).nullish(),
+});
+
+/** PUT /settings/model/jobs: every job's settings. A null job uses another job's settings, and a null answers job the built-in assistant. */
+export const ModelJobsInput = z.object({
+  answers: ModelJobInput.nullable(),
+  search: ModelJobInput.nullable(),
+  general: ModelJobInput.nullable(),
+  translation: ModelJobInput.nullable(),
+});
+export type ModelJobsInput = z.infer<typeof ModelJobsInput>;
 
 // --- Routing & assignment rules — auto-assign new tickets by ordered, condition-matched rules ---
 export const ROUTING_STRATEGIES = ["specific", "round_robin", "least_loaded"] as const;

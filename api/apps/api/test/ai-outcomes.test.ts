@@ -3,7 +3,7 @@ import { withTenant } from "@repo/db";
 import { parseDraftOutcome } from "../src/ai-outcome.js";
 import { ingestInbound } from "../src/ingest.js";
 import { evaluateAutoreply, getPolicy, putPolicy, sendQueued } from "../src/autoreply.js";
-import { getModelConfig, putModelConfig } from "../src/modelconfig.js";
+import { hasHostedModel, useBuiltInModel, useHostedModel } from "./model-support.js";
 import { createArticle } from "../src/kb.js";
 import { ensureChunksCollection, ensureKbCollection } from "../src/search.js";
 
@@ -75,7 +75,7 @@ async function main() {
     await superPool.query(`DELETE FROM contacts WHERE tenant_id = $1 AND external_id LIKE 'aiout-%'`, [A]);
     await superPool.query("DELETE FROM kb_articles WHERE tenant_id = $1 AND title LIKE 'AIOUT%'", [A]);
   };
-  if ((await getModelConfig(A)).provider !== "managed") throw new Error("TestCo has a hosted model, which this test would overwrite");
+  if (await hasHostedModel(A)) throw new Error("TestCo has a hosted model, which this test would overwrite");
   await clean();
   const policyBefore = await getPolicy(A);
 
@@ -89,7 +89,7 @@ async function main() {
   }) as typeof fetch;
 
   try {
-    await putModelConfig(A, { provider: "custom", endpoint: ENDPOINT, model: "aiout-model", apiKey: "k" });
+    await useHostedModel(A, { kind: "custom", endpoint: ENDPOINT, model: "aiout-model" });
     await putPolicy(A, { mode: "auto", channel_modes: { synthetic: "auto" } }, { sweep: false });
 
     let n = 0;
@@ -163,7 +163,7 @@ async function main() {
     check("suggest only: no reply is a suggestion and the turn stays with us", suggested.res?.reason === "no_reply_suggested" && suggested.ticket.whose_turn === "us", suggested);
   } finally {
     globalThis.fetch = realFetch;
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     await putPolicy(A, policyBefore, { sweep: false });
     await clean();
     await superPool.end();

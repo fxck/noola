@@ -595,9 +595,10 @@ interface AgentConfig {
   maxSteps?: number;
   /** Stop the loop after the first successful reply (default true — item 17). */
   replyThenStop?: boolean;
-  /** Per-node/per-run model override (dogfood L0-F2) — swaps the model name within the tenant's
-   *  hosted provider/key. No effect for a managed-baseline tenant. */
+  /** Per-node/per-run model override (dogfood L0-F2). No effect for a managed-baseline tenant. */
   model?: string;
+  /** The provider that serves `model`. Without one the model runs on the general job's provider. */
+  providerId?: string;
 }
 
 interface AgentDecision {
@@ -792,10 +793,9 @@ export async function runAgent(
   opts: ExecOpts = {},
   meta: AgentRunMeta = { source: "automation" },
 ): Promise<{ output: unknown; results: ActionResult[] }> {
-  // Per-node model selection (dogfood L0-F2): the node/run's chosen model, resolved through the
-  // tenant's hosted provider+key. Falls back to the tenant default when unset or on a managed baseline.
+  // The node's or run's own model, on its own provider or the general job's. Without one, the general job's model runs.
   const driver: AgentDriverLike =
-    agentDriverOverride ?? (await resolveModelDriver(tenantId, { model: config.model ?? undefined, job: "general" }));
+    agentDriverOverride ?? (await resolveModelDriver(tenantId, { model: config.model ?? undefined, providerId: config.providerId, job: "general" }));
   const executed: ActionResult[] = [];
   const transcript: string[] = [];
   const trace: AgentStep[] = [];

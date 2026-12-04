@@ -111,10 +111,10 @@ export function SettingsTranslationPage() {
             <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
               <Info className="mt-0.5 size-4 shrink-0 text-primary" />
               <p>
-                Translation uses your configured{" "}
-                <span className="font-medium text-foreground">AI &amp; Model</span> provider. On the
+                Translation uses the Translation model from{" "}
+                <span className="font-medium text-foreground">AI &amp; Model</span>. On the
                 built-in assistant (no provider key), detection and the language breakdown still
-                work, but messages are shown in their original language — nothing is ever
+                work, but messages are shown in their original language - nothing is ever
                 mistranslated.
               </p>
             </div>

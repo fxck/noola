@@ -265,25 +265,26 @@ func (n *namedBase) Forget(digest string) {
 	}
 }
 
-// resolveModelKey looks up a tenant's BYO model-provider key from model_config (Settings → AI)
-// and decrypts it at the execution host, so the tenant's Anthropic key reaches a flow's sandbox (in
-// its env file) without ever riding the NATS job payload. The key lives in model_config.key_cipher
-// (NOT the integrations table — that holds connector secrets, and its column is `kind`, not `type`),
-// written by the api with the same crypto seam this worker decrypts (crypto.ts encryptSecret →
-// v1:iv:tag:ct). Returns "" (no error) when the tenant has no key for that provider, so a
-// deterministic browser flow still runs keyless — but a genuine DB/decrypt failure IS surfaced (the
-// caller logs it) instead of being silently swallowed (which is exactly what hid the old bug).
+// resolveModelKey looks up a tenant's key for a model provider kind (Settings → AI) and decrypts it here,
+// so the key reaches a flow's sandbox env file without riding the NATS job payload.
+// The api encrypts it with the same scheme (crypto.ts encryptSecret → v1:iv:tag:ct).
+// Of several providers of one kind, the general job's wins, then the answers job's, then the oldest.
+// Returns "" with no error when the tenant has no such provider, so a deterministic browser flow still runs keyless.
 func resolveModelKey(ctx context.Context, tenantID, provider string) (string, error) {
 	if db == nil {
 		return "", errors.New("no DB — cannot resolve model key")
 	}
 	var keyCipher *string
 	err := db.QueryRow(ctx,
-		"SELECT key_cipher FROM model_config WHERE tenant_id=$1 AND provider=$2 AND key_cipher IS NOT NULL AND key_cipher <> ''",
+		`SELECT p.key_cipher FROM model_providers p
+		   LEFT JOIN model_jobs j ON j.tenant_id = p.tenant_id AND j.provider_id = p.id AND j.job IN ('general', 'answers')
+		  WHERE p.tenant_id = $1 AND p.kind = $2
+		  ORDER BY j.job = 'general' DESC NULLS LAST, j.job = 'answers' DESC NULLS LAST, p.created_at, p.id
+		  LIMIT 1`,
 		tenantID, provider,
 	).Scan(&keyCipher)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil // tenant has no BYO key for this provider → run keyless
+		return "", nil // tenant has no provider of this kind → run keyless
 	}
 	if err != nil {
 		return "", err // real DB error — surface it, don't hide it

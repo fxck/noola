@@ -3,7 +3,7 @@ import pg from "pg";
 import { relayPool } from "@repo/db";
 import widgetRoutes from "../src/routes/widget.js";
 import { createWidgetKey } from "../src/widget.js";
-import { getModelConfig, putModelConfig } from "../src/modelconfig.js";
+import { hasHostedModel, useBuiltInModel, useHostedModel } from "./model-support.js";
 import { createArticle } from "../src/kb.js";
 import { getPolicy, putPolicy } from "../src/autoreply.js";
 import { ensureChunksCollection, ensureKbCollection } from "../src/search.js";
@@ -27,7 +27,7 @@ async function main() {
   });
   // A connection the server drops must not crash the run before the finally restores TestCo's model and policy.
   superPool.on("error", () => {});
-  if ((await getModelConfig(A)).provider !== "managed") throw new Error("TestCo has a hosted model, which this test would overwrite");
+  if (await hasHostedModel(A)) throw new Error("TestCo has a hosted model, which this test would overwrite");
 
   let pieces: string[] = [];
   const realFetch = globalThis.fetch;
@@ -80,7 +80,7 @@ async function main() {
   };
 
   try {
-    await putModelConfig(A, { provider: "custom", endpoint: ENDPOINT, model: "aiwidget-model", apiKey: "k" });
+    await useHostedModel(A, { kind: "custom", endpoint: ENDPOINT, model: "aiwidget-model" });
     // With the ambient autoreply on for the widget, it would record a decision if it also answered.
     await putPolicy(A, { mode: "auto", channel_modes: { widget: "auto" }, min_agreement: 0, min_top_score: 0 }, { sweep: false });
     // A public answer without a matching public article never reaches the model.
@@ -129,7 +129,7 @@ async function main() {
     check("an answer with a plain < still arrives whole", angled.shown === "Use the <br> tag for a line break." && angled.replies[0] === "Use the <br> tag for a line break.", angled.shown);
   } finally {
     globalThis.fetch = realFetch;
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     await putPolicy(A, policyBefore, { sweep: false });
     for (const table of ["autoreply_queue", "autoreply_decisions", "ticket_notes", "draft_traces", "messages"]) {
       await superPool.query(`DELETE FROM ${table} WHERE ticket_id IN (${tickets})`, [A]);

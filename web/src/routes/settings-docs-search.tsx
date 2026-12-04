@@ -110,7 +110,7 @@ export function SettingsDocsSearchPage() {
               <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground">Rewrite questions for the docs search</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  The Search &amp; translation model turns each customer message into a short query in the workspace
+                  The Search model turns each customer message into a short query in the workspace
                   language, and the AI searches with the message and the query. This finds the right docs for long, messy or foreign-language
                   messages, at the cost of one quick model call per question. Choose the model under{" "}
                   <Link to="/settings/model" className="font-medium text-foreground underline-offset-4 hover:underline">

@@ -1,5 +1,5 @@
 import { withTenant } from "@repo/db";
-import { getModelConfig } from "./modelconfig.js";
+import { getModelSettings, type ModelSettingsView } from "./modelconfig.js";
 import { getPersona, DEFAULT_PERSONA } from "./persona.js";
 import { getPolicy } from "./autoreply.js";
 import { listSimulations } from "./simulate.js";
@@ -33,9 +33,15 @@ export interface AiOverview {
   };
 }
 
+/** The provider and model of the answers job, or the built-in assistant. */
+function answersModel(s: ModelSettingsView): AiOverview["model"] {
+  const provider = s.jobs.answers && s.providers.find((p) => p.id === s.jobs.answers!.providerId);
+  return provider ? { provider: provider.label, model: s.jobs.answers!.model, hasKey: true } : { provider: "managed", model: null, hasKey: false };
+}
+
 export async function getAiOverview(tenantId: string): Promise<AiOverview> {
   const [model, persona, policy, sims, counts] = await Promise.all([
-    getModelConfig(tenantId),
+    getModelSettings(tenantId),
     getPersona(tenantId).catch(() => DEFAULT_PERSONA),
     getPolicy(tenantId),
     listSimulations(tenantId, 1).catch(() => []),
@@ -59,7 +65,7 @@ export async function getAiOverview(tenantId: string): Promise<AiOverview> {
   const last = sims[0] ?? null;
   const publicScope = policy.source_scopes?.public;
   return {
-    model: { provider: model.provider, model: model.model, hasKey: model.hasKey },
+    model: answersModel(model),
     persona: {
       configured:
         persona.tone !== DEFAULT_PERSONA.tone ||

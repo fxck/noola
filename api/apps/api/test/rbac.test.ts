@@ -34,7 +34,7 @@ check("ordinary business mutations floor at agent",
   routeFloor("POST", "/sources") === "agent" &&
   routeFloor("POST", "/broadcasts") === "agent");
 check("admin surfaces floor at admin",
-  routeFloor("PUT", "/settings/model") === "admin" &&
+  routeFloor("PUT", "/settings/model/jobs") === "admin" && routeFloor("POST", "/settings/model/providers") === "admin" &&
   routeFloor("PUT", "/autoreply/policy") === "admin" &&
   routeFloor("POST", "/slack/connections") === "admin" &&
   routeFloor("POST", "/webhooks") === "admin" &&

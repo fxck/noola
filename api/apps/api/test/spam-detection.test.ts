@@ -12,7 +12,7 @@ const { listTraces, listTicketTraces } = await import("../src/trace.js");
 const { blockSender, isSenderBlocked } = await import("../src/blocklist.js");
 const { markConversationSpam, unmarkConversationSpam } = await import("../src/spam.js");
 const { handleInboundEmail } = await import("../src/email.js");
-const { getModelConfig, putModelConfig } = await import("../src/modelconfig.js");
+const { hasHostedModel, useBuiltInModel, useHostedModel } = await import("./model-support.js");
 const { listTickets, viewFilter } = await import("../src/tickets.js");
 const { unreadCounts, markTicketRead } = await import("../src/reads.js");
 const { createWidgetKey, deleteWidgetKey, setIdentitySecret, updateWidgetKey, computeUserHash } = await import("../src/widget.js");
@@ -37,7 +37,7 @@ async function main() {
     database: process.env.DB_NAME, user: process.env.DB_SUPER_USER, password: process.env.DB_SUPER_PASSWORD, max: 1,
   });
   superPool.on("error", () => {});
-  if ((await getModelConfig(A)).provider !== "managed") throw new Error("TestCo has a hosted model, which this test would overwrite");
+  if (await hasHostedModel(A)) throw new Error("TestCo has a hosted model, which this test would overwrite");
 
   // The subject names the verdict that the stub gives: VERDICT:spam, VERDICT:outreach, VERDICT:legit or VERDICT:fail.
   const checks: string[] = [];
@@ -94,7 +94,7 @@ async function main() {
 
     // ---- Off by default ----
     const before = checks.length;
-    await putModelConfig(A, { provider: "anthropic", endpoint: ENDPOINT, model: "spam-model", apiKey: "k" });
+    await useHostedModel(A, { kind: "anthropic", endpoint: ENDPOINT, model: "spam-model" });
     const off = await email(addr("off"), "spam");
     check("with the check off, an email isn't checked and stays in the inbox", checks.length === before && !!off && (await ticket(off.ticketId)).spam_at === null);
 
@@ -327,7 +327,7 @@ async function main() {
     check("a re-run leaves a user's block where it is", kept.rows.length === 1 && kept.rows[0].handle === `conv-user-${RUN}`, kept.rows);
   } finally {
     globalThis.fetch = realFetch;
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     await deleteWidgetKey(A, key.publicKey);
     await app.close();
     await superPool.query("DELETE FROM spam_settings WHERE tenant_id = $1", [A]);

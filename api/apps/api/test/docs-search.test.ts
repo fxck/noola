@@ -2,7 +2,7 @@ import pg from "pg";
 import Fastify from "fastify";
 import publicApiRoutes from "../src/routes/public-api.js";
 import { createApiKey, revokeApiKey } from "../src/apikeys.js";
-import { getModelConfig, putModelConfig } from "../src/modelconfig.js";
+import { hasHostedModel, useBuiltInModel, useHostedModel } from "./model-support.js";
 import { createArticle, deleteArticle, getPublicArticleBySlug, listPublicArticles, searchPublicArticles } from "../src/kb.js";
 import { ensureChunksCollection, ensureKbCollection } from "../src/search.js";
 import { deleteDocument, ingestDocument } from "../src/documents.js";
@@ -104,7 +104,7 @@ async function main() {
     database: process.env.DB_NAME, user: process.env.DB_SUPER_USER, password: process.env.DB_SUPER_PASSWORD, max: 1,
   });
   superPool.on("error", () => {});
-  if ((await getModelConfig(A)).provider !== "managed") throw new Error("TestCo has a hosted model, which this test would overwrite");
+  if (await hasHostedModel(A)) throw new Error("TestCo has a hosted model, which this test would overwrite");
 
   let reply = "";
   let draftReply = "Here is the answer.";
@@ -153,7 +153,7 @@ async function main() {
     check("an empty prompt is saved as the default", empty.prompt === null, empty);
 
     // ---- The query call ----
-    await putModelConfig(A, { provider: "custom", endpoint: ENDPOINT, model: "dsrch-model", apiKey: "k" });
+    await useHostedModel(A, { kind: "custom", endpoint: ENDPOINT, model: "dsrch-model" });
     await putDocsSearchSettings(A, { rewrite: true, product: "Zerops is a developer cloud.", prompt: null });
     reply = "<query>custom domain setup</query>";
     const q = await searchQueryFor(A, "takze a vlozit pro nej CNAME?", [
@@ -337,7 +337,7 @@ async function main() {
     check("the streaming lane shows none of an invented answer", !shown.includes("run.ports") && step.value.model === "grounding-guard", shown);
   } finally {
     globalThis.fetch = realFetch;
-    await putModelConfig(A, { provider: "managed" });
+    await useBuiltInModel(A);
     await putDocsSearchSettings(A, before);
     await putPersona(A, { handoffRules: personaBefore.handoffRules });
     for (const id of articles) await deleteArticle(A, id);
