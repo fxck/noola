@@ -3,7 +3,7 @@ import {
   SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, Routes,
   type ChatInputCommandInteraction, type ButtonInteraction, type Guild, type GuildMember,
   type ForumChannel, type ThreadChannel, type Message, type RateLimitData, RateLimitError, type GuildTextBasedChannel,
-  type Embed, EmbedType,
+  type Embed, EmbedType, type MessageCreateOptions,
 } from "discord.js";
 import { SimpleShardingStrategy, type WebSocketManager } from "@discordjs/ws";
 import type { Agent as HttpAgent } from "node:http";
@@ -56,6 +56,8 @@ export function getDiscordSender(botId = "shared"): Sender | null {
 // ── Forum ops-mirror transport (discord-mirror.ts) ─────────────────────────────
 // The mirror engine's Discord surface: forum-post CRUD, tag sync, archive, reactions, role reads.
 // Same registry shape as senders; tests inject a mock via setMirrorTransportForTests.
+const NO_LINK_PREVIEWS = { flags: MessageFlags.SuppressEmbeds } as const;
+
 /** A file to upload alongside a Discord message (customer/agent attachment mirrored into the thread). */
 export interface MirrorFile {
   name: string;
@@ -71,17 +73,20 @@ export interface MirrorTransport {
   listRoles(guildId: string): Promise<{ id: string; name: string }[]>;
   /** Text channels in a guild (VIP customer-channel picker). */
   listTextChannels(guildId: string): Promise<{ id: string; name: string }[]>;
-  /** Create one forum post; ensures the tag names exist on the forum (best-effort) and applies them.
-   *  Optional `files` upload as Discord attachments on the initial post message. */
-  createForumPost(forumChannelId: string, name: string, content: string, tagNames: string[], files?: MirrorFile[]): Promise<{ threadId: string } | null>;
+  /** Creates one forum post with the tag names, adding missing tags to the forum. The files go on the post's last message.
+   *  An array `content` is already split into messages. `complete` is false when a later message of a created post failed. */
+  createForumPost(
+    forumChannelId: string, name: string, content: string | string[], tagNames: string[], files?: MirrorFile[],
+    opts?: { suppressEmbeds?: boolean },
+  ): Promise<{ threadId: string; complete?: boolean } | null>;
   /** Anchor a thread on an existing channel message (VIP thread-per-message bindings, D5). */
   createMessageThread(channelId: string, messageId: string, name: string): Promise<{ threadId: string } | null>;
-  /** Post into a thread; optional `files` upload as Discord attachments (on the first content chunk).
-   *  `opts.nonce` (<= 21 chars) is sent per chunk with enforce_nonce, so a retried write whose earlier
-   *  attempt already landed is collapsed by Discord instead of posting a second copy. */
+  /** Posts into a thread, with optional `files` uploaded on the last chunk. An array `content` is already split into messages.
+   *  `opts.suppressEmbeds` turns off link previews.
+   *  `opts.nonce` (<= 21 chars) is sent per chunk with enforce_nonce, so Discord collapses a retry of a write that was already posted. */
   postToThread(
-    threadId: string, content: string, files?: MirrorFile[], mentionUserIds?: string[],
-    opts?: { nonce?: string; onPosted?: (messageIds: string[]) => void },
+    threadId: string, content: string | string[], files?: MirrorFile[], mentionUserIds?: string[],
+    opts?: { nonce?: string; onPosted?: (messageIds: string[]) => void; suppressEmbeds?: boolean },
   ): Promise<boolean>;
   /** Replaces the text of a message in a thread. "gone" when the message no longer exists. */
   editInThread?(threadId: string, messageId: string, content: string): Promise<"edited" | "gone" | "failed">;
@@ -172,6 +177,56 @@ function uploadTooLarge(e: unknown): boolean {
   return err?.code === PAYLOAD_TOO_LARGE || err?.status === 413;
 }
 
+interface PieceTarget {
+  send(message: MessageCreateOptions): Promise<{ id: string }>;
+}
+
+/**
+ * Sends the pieces in order with the files on the last piece, and returns the message ids.
+ * If Discord refuses the upload as too large, the last piece is sent again with the kept files, and a note says how many were dropped.
+ */
+async function sendPieces(
+  target: PieceTarget, chunks: string[], files: MirrorFile[] | undefined, base: MessageCreateOptions,
+  opts: { firstAllowedMentions?: MessageCreateOptions["allowedMentions"]; nonce?: string } = {},
+): Promise<string[]> {
+  const df = toDiscordFiles(files);
+  const posted: string[] = [];
+  let notUploaded = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    const message: MessageCreateOptions = {
+      ...base,
+      content: chunks[i],
+      // The ping is on the first piece, where the <@id> mention text is.
+      ...(i === 0 && opts.firstAllowedMentions ? { allowedMentions: opts.firstAllowedMentions } : {}),
+      // Idempotent retries: same row → same nonce per chunk → Discord returns the existing message.
+      ...(opts.nonce ? { nonce: `${opts.nonce}.${i}`, enforceNonce: true } : {}),
+    };
+    if (i < chunks.length - 1 || !df.length) {
+      posted.push((await target.send(message)).id);
+      continue;
+    }
+    // A refused upload created no message, so the text goes again under the same nonce, with only the kept files.
+    const sent = await target.send({ ...message, files: df }).catch(async (e: unknown) => {
+      if (!uploadTooLarge(e)) throw e;
+      const kept = filesKeptWhenRefused(files);
+      const keptSent = kept.length
+        ? await target.send({ ...message, files: kept }).catch((e2: unknown) => (uploadTooLarge(e2) ? null : Promise.reject(e2)))
+        : null;
+      notUploaded = df.length - (keptSent ? kept.length : 0);
+      return keptSent ?? (await target.send(message));
+    });
+    posted.push(sent.id);
+  }
+  if (notUploaded) {
+    await target.send({
+      content: filesNotUploadedNote(notUploaded),
+      allowedMentions: { parse: [] },
+      ...(opts.nonce ? { nonce: `${opts.nonce}.f`, enforceNonce: true } : {}),
+    });
+  }
+  return posted;
+}
+
 function filesNotUploadedNote(n: number): string {
   return `_(${n} attachment${n > 1 ? "s were" : " was"} too large to upload to Discord - open the ticket in Noola to see ${n > 1 ? "them" : "it"})_`;
 }
@@ -215,35 +270,37 @@ export function buildMirrorTransport(client: Client): MirrorTransport {
         .filter((c) => c?.type === ChannelType.GuildText)
         .map((c) => ({ id: c!.id, name: c!.name }));
     },
-    async createForumPost(forumChannelId, name, content, tagNames, files) {
+    async createForumPost(forumChannelId, name, content, tagNames, files, opts) {
       const f = await forum(forumChannelId);
       if (!f) return null;
       const appliedTags = await resolveForumTagIds(f, tagNames).catch(() => []);
+      const flags = opts?.suppressEmbeds ? NO_LINK_PREVIEWS : {};
+      const chunks = Array.isArray(content) ? content : splitForDiscord(content, 2000);
+      const post = { name: name.slice(0, 100) || "Support ticket", appliedTags };
+      // A post of several messages carries its files on the last one, after the text.
+      if (chunks.length > 1) {
+        const created = await f.threads.create({ ...post, message: { content: chunks[0], allowedMentions: { parse: [] }, ...flags } }).catch(() => null);
+        if (!created) return null;
+        const complete = await sendPieces(created, chunks.slice(1), files, { allowedMentions: { parse: [] }, ...flags }).then(() => true, () => false);
+        return { threadId: created.id, complete };
+      }
       const df = toDiscordFiles(files);
       const kept = filesKeptWhenRefused(files);
-      const create = (body: string, withFiles: { attachment: Buffer; name: string }[]) => {
-        const chunks = splitForDiscord(body, 2000);
-        return f.threads.create({
-          name: name.slice(0, 100) || "Support ticket",
-          message: { content: chunks[0], allowedMentions: { parse: [] }, ...(withFiles.length ? { files: withFiles } : {}) },
-          appliedTags,
-        }).then((thread) => ({ thread, chunks }));
-      };
-      const withNote = (dropped: number) => `${content}\n${filesNotUploadedNote(dropped)}`;
-      // Without the files the post still lands, so a too-large upload doesn't lose the whole mirror.
-      const made = await create(content, df).catch(async (e: unknown) => {
+      const create = (body: string, withFiles: { attachment: Buffer; name: string }[]) =>
+        f.threads.create({ ...post, message: { content: body, allowedMentions: { parse: [] }, ...flags, ...(withFiles.length ? { files: withFiles } : {}) } });
+      let notUploaded = 0;
+      // Without the files the post is still created, so a too-large upload doesn't lose the whole mirror.
+      const made = await create(chunks[0], df).catch(async (e: unknown) => {
         if (!df.length || !uploadTooLarge(e)) return null;
         const withKept = kept.length
-          ? await create(withNote(df.length - kept.length), kept).catch((e2: unknown) => (uploadTooLarge(e2) ? null : Promise.reject(e2)))
+          ? await create(chunks[0], kept).catch((e2: unknown) => (uploadTooLarge(e2) ? null : Promise.reject(e2)))
           : null;
-        return withKept ?? create(withNote(df.length), []);
+        notUploaded = df.length - (withKept ? kept.length : 0);
+        return withKept ?? create(chunks[0], []);
       }).catch(() => null);
       if (!made) return null;
-      const { thread: created, chunks } = made;
-      for (let i = 1; i < chunks.length; i++) {
-        await created.send({ content: chunks[i], allowedMentions: { parse: [] } }).catch(() => {});
-      }
-      return { threadId: created.id };
+      if (notUploaded) await made.send({ content: filesNotUploadedNote(notUploaded), allowedMentions: { parse: [] } }).catch(() => {});
+      return { threadId: made.id, complete: true };
     },
     async createMessageThread(channelId, messageId, name) {
       const ch = await client.channels.fetch(channelId).catch(() => null);
@@ -261,45 +318,14 @@ export function buildMirrorTransport(client: Client): MirrorTransport {
       const t = await thread(threadId);
       if (!t) return false;
       if (t.archived) await t.setArchived(false).catch(() => {});
-      const chunks = splitForDiscord(content, 2000);
-      const df = toDiscordFiles(files);
+      const chunks = Array.isArray(content) ? content : splitForDiscord(content, 2000);
       // Mentions stay locked down by default (parse: []); a caller may opt in EXACTLY the user ids it
       // wants to ping (assignee / participant notifications) — @everyone/@here and stray pings never fire.
       const allow = mentionUserIds?.length ? { users: mentionUserIds, parse: [] as never[] } : { parse: [] as never[] };
-      let filesNotUploaded = 0;
-      const posted: string[] = [];
-      for (let i = 0; i < chunks.length; i++) {
-        // Attach files once, on the first chunk, so a long reply doesn't duplicate uploads. The ping
-        // rides the first chunk (where the <@id> mention text is).
-        const message = {
-          content: chunks[i],
-          allowedMentions: i === 0 ? allow : { parse: [] },
-          // Idempotent retries: same row → same nonce per chunk → Discord returns the existing message.
-          ...(opts?.nonce ? { nonce: `${opts.nonce}.${i}`, enforceNonce: true } : {}),
-        };
-        if (i === 0 && df.length) {
-          // A refused upload created no message, so the text goes again under the same nonce, with only the kept files.
-          const first = await t.send({ ...message, files: df }).catch(async (e: unknown) => {
-            if (!uploadTooLarge(e)) throw e;
-            const kept = filesKeptWhenRefused(files);
-            const keptSent = kept.length
-              ? await t.send({ ...message, files: kept }).catch((e2: unknown) => (uploadTooLarge(e2) ? null : Promise.reject(e2)))
-              : null;
-            filesNotUploaded = df.length - (keptSent ? kept.length : 0);
-            return keptSent ?? (await t.send(message));
-          });
-          posted.push(first.id);
-        } else {
-          posted.push((await t.send(message)).id);
-        }
-      }
-      if (filesNotUploaded) {
-        await t.send({
-          content: filesNotUploadedNote(filesNotUploaded),
-          allowedMentions: { parse: [] },
-          ...(opts?.nonce ? { nonce: `${opts.nonce}.f`, enforceNonce: true } : {}),
-        });
-      }
+      const posted = await sendPieces(t, chunks, files, {
+        allowedMentions: { parse: [] },
+        ...(opts?.suppressEmbeds ? NO_LINK_PREVIEWS : {}),
+      }, { firstAllowedMentions: allow, nonce: opts?.nonce });
       opts?.onPosted?.(posted);
       return true;
     },

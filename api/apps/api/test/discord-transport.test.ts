@@ -1,4 +1,4 @@
-import { ChannelType, EmbedType, type Client, type Embed } from "discord.js";
+import { ChannelType, EmbedType, MessageFlags, type Client, type Embed } from "discord.js";
 import { buildMirrorTransport, embedMedia, inMessageOrder, type MirrorFile } from "../src/discord-gateway.js";
 import { readCapped } from "../src/attachments.js";
 
@@ -12,7 +12,7 @@ function check(name: string, cond: boolean, got?: unknown) {
 }
 
 const LIMIT = 100;
-type Sent = { content?: string; files?: { attachment: Buffer; name: string }[]; nonce?: string };
+type Sent = { content?: string; files?: { attachment: Buffer; name: string }[]; nonce?: string; flags?: number };
 const tooLarge = () => Object.assign(new Error("Request entity too large"), { code: 40005, status: 413 });
 const refuses = (m: { files?: { attachment: Buffer }[] }) => (m.files ?? []).some((f) => f.attachment.length > LIMIT);
 
@@ -36,7 +36,15 @@ const fakeForum = {
     async create(o: { name: string; message: Sent }) {
       if (refuses(o.message)) throw tooLarge();
       created.push(o);
-      return { id: "post-1", send: async (m: Sent) => { sent.push(m); } };
+      return {
+        id: "post-1",
+        send: async (m: Sent) => {
+          if (failWith) throw failWith;
+          if (refuses(m)) throw tooLarge();
+          sent.push(m);
+          return { id: `p${sent.length}` };
+        },
+      };
     },
   },
 };
@@ -75,7 +83,37 @@ async function main() {
   sent = []; created = [];
   const post = await tp.createForumPost("forum", "TRANSPORT title", "TRANSPORT header", [], [big("video.mp4"), small("message.txt", true)]);
   check("a refused forum post is created with only the kept file", !!post && created.length === 1 && names(created[0].message).join() === "message.txt", created.map((c) => names(c.message)));
-  check("and notes the dropped file", created[0]?.message.content?.includes("1 attachment was too large") === true, created[0]?.message.content);
+  check("and notes the dropped file after the post, whole", created[0]?.message.content === "TRANSPORT header" && sent[0]?.content?.includes("1 attachment was too large") === true,
+    [created[0]?.message.content, sent[0]?.content]);
+
+  // Pieces that the mirror split are posted as they are, files after the text and link previews off.
+  sent = [];
+  await tp.postToThread("t1", ["TRANSPORT one", "TRANSPORT two"], [small("shot.png")], undefined, { nonce: "n5", suppressEmbeds: true });
+  check("split pieces are posted as they are", sent.map((m) => m.content).join("|") === "TRANSPORT one|TRANSPORT two", sent.map((m) => m.content));
+  check("files go on the last piece", names(sent[0]).length === 0 && names(sent[1]).join() === "shot.png", sent.map(names));
+  check("link previews are off on every piece", sent.every((m) => m.flags === MessageFlags.SuppressEmbeds), sent.map((m) => m.flags));
+  sent = [];
+  await tp.postToThread("t1", "TRANSPORT plain", undefined, undefined, { nonce: "n6" });
+  check("link previews stay on unless asked", sent[0]?.flags === undefined, sent[0]?.flags);
+  sent = []; created = [];
+  await tp.createForumPost("forum", "TRANSPORT title", ["TRANSPORT starter", "TRANSPORT rest"], [], [], { suppressEmbeds: true });
+  check("a forum post starts with the first piece and sends the rest", created[0]?.message.content === "TRANSPORT starter" && sent[0]?.content === "TRANSPORT rest", [created[0]?.message.content, sent[0]?.content]);
+  check("a forum post has link previews off", created[0]?.message.flags === MessageFlags.SuppressEmbeds && sent[0]?.flags === MessageFlags.SuppressEmbeds);
+
+  sent = []; created = [];
+  await tp.createForumPost("forum", "TRANSPORT title", ["TRANSPORT starter", "TRANSPORT middle", "TRANSPORT end"], [], [small("shot.png")]);
+  check("a forum post of several messages has its files on the last one",
+    names(created[0]?.message).length === 0 && names(sent[0]).length === 0 && names(sent[1]).join() === "shot.png", [names(created[0]?.message), ...sent.map(names)]);
+  sent = []; created = [];
+  await tp.createForumPost("forum", "TRANSPORT title", ["TRANSPORT starter", "TRANSPORT end"], [], [big("video.mp4"), small("message.txt", true)]);
+  check("a refused upload on a forum post's last message keeps the kept file and notes the other",
+    names(sent[0]).join() === "message.txt" && sent[1]?.content?.includes("1 attachment was too large") === true, sent.map((m) => [names(m), m.content]));
+  sent = []; created = [];
+  const whole = await tp.createForumPost("forum", "TRANSPORT title", ["TRANSPORT starter", "TRANSPORT end"], [], []);
+  failWith = new Error("socket hang up");
+  const partial = await tp.createForumPost("forum", "TRANSPORT title", ["TRANSPORT starter", "TRANSPORT end"], [], []);
+  failWith = null;
+  check("a forum post says whether every message was sent", whole?.complete === true && partial?.threadId === "post-1" && partial.complete === false, [whole, partial]);
 
   // GIF and image previews become files to copy, other previews don't.
   const embed = (o: Record<string, unknown>) => o as unknown as Embed;

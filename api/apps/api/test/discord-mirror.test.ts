@@ -46,20 +46,23 @@ const archived = new Map<string, boolean>();
 const appliedTags = new Map<string, string[]>();
 let copySeq = 0;
 let deleteResult: "deleted" | "forbidden" | "failed" = "deleted";
+let forumIncomplete = false;
 const mock: MirrorTransport = {
   async listForums() { return [{ id: FORUM, name: "support-tickets" }]; },
   async listRoles() { return [{ id: ROLE, name: "Noola Responder" }]; },
   async listTextChannels() { return []; },
   async createMessageThread() { return null; },
-  async createForumPost(forumChannelId, name, content, tagNames, files) {
-    calls.push({ fn: "createForumPost", args: [forumChannelId, name, content, tagNames, files] });
+  async createForumPost(forumChannelId, name, content, tagNames, files, opts) {
+    const pieces = Array.isArray(content) ? content : [content];
+    calls.push({ fn: "createForumPost", args: [forumChannelId, name, pieces.join("\n"), tagNames, files, pieces, opts] });
     const threadId = `mirtest-thread-${++threadSeq}`;
     appliedTags.set(threadId, tagNames);
-    return { threadId };
+    return { threadId, complete: !forumIncomplete };
   },
   async postToThread(threadId, content, files, _mentions, opts) {
-    calls.push({ fn: "postToThread", args: [threadId, content, files] });
-    opts?.onPosted?.(splitForDiscord(content, 2000).map(() => `mirtest-copy-${++copySeq}`));
+    const pieces = Array.isArray(content) ? content : splitForDiscord(content, 2000);
+    calls.push({ fn: "postToThread", args: [threadId, pieces.join("\n"), files, pieces, opts] });
+    opts?.onPosted?.(pieces.map(() => `mirtest-copy-${++copySeq}`));
     return true;
   },
   async editInThread(threadId, messageId, content) {
@@ -238,12 +241,14 @@ async function main() {
   const longMsg = await ingestInbound({ tenantId: A, body: longBody, authorType: "agent", ticketId: t1, idempotencyKey: "mirtest:auto:long" });
   await relayTicketMessage(A, t1, longMsg.messageId);
   await drainDiscordRelay();
-  const longPost = String(calls.find((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST long start"))?.args[1] ?? "");
+  const longCall = calls.find((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST long start"));
+  const longPost = String(longCall?.args[1] ?? "");
   check("a long message is relayed whole", longPost.includes("MIRTEST long end") && longPost.includes("x".repeat(1900)), longPost.length);
   check("blank lines stay in the quote as paragraph breaks", longPost.includes("> MIRTEST long start\n> \n> x"), longPost.slice(0, 200));
-  const pieces = splitForDiscord(longPost, 2000);
+  const pieces = (longCall?.args[3] ?? []) as string[];
   const bodyLines = pieces.flatMap((p) => p.split("\n")).filter((l) => l && !l.startsWith("──") && !l.includes("reply sent to customer"));
   check("every piece of the split post stays quoted", pieces.length > 1 && pieces.every((p) => p.length <= 2000) && bodyLines.every((l) => l.startsWith("> ")), pieces.map((p) => p.length));
+  check("a relayed message has link previews off", (longCall?.args[4] as { suppressEmbeds?: boolean } | undefined)?.suppressEmbeds === true);
 
   // A huge message keeps the post to a few Discord messages and attaches the full text.
   calls.length = 0;
@@ -254,7 +259,7 @@ async function main() {
   const hugeCall = calls.find((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST huge start"));
   const hugePost = String(hugeCall?.args[1] ?? "");
   const hugeFiles = (hugeCall?.args[2] ?? []) as { name: string; data: Buffer }[];
-  check("a huge message is cut to a few Discord messages", hugePost.length < 7_500 && splitForDiscord(hugePost, 2000).length <= 4 && !hugePost.includes("MIRTEST huge end"), hugePost.length);
+  check("a huge message goes as one Discord message", ((hugeCall?.args[3] ?? []) as string[]).length === 1 && hugePost.length <= 2000 && !hugePost.includes("MIRTEST huge end"), hugePost.length);
   check("and says the full text is attached", hugePost.includes("the full text is attached as message.txt"));
   check("the attachment carries the whole message", hugeFiles.some((f) => f.name === "message.txt" && f.data.toString("utf8").includes("MIRTEST huge end")), hugeFiles.map((f) => f.name));
 
@@ -316,6 +321,25 @@ async function main() {
   const seedRow = (await superPool.query("SELECT status FROM discord_relay_outbox WHERE dedupe_key = $1", [`message:${seeded.messageId}`])).rows[0];
   check("its relay is finished, not retried", seedRow?.status === "delivered", seedRow);
   followUpIngest(seedInput, seeded);
+
+  // If a later message of the post failed, the opening message is posted by its own relay, whole and with its files.
+  calls.length = 0;
+  const brokenInput: IngestInput = {
+    tenantId: A, body: "MIRTEST opening message of a broken post", authorType: "customer",
+    channelType: "widget", externalChannelId: "mirtest-w-broken",
+    identity: { externalId: "mirtest-c-broken", name: "Mir Tester broken" },
+    idempotencyKey: "mirtest:broken:1", skipAutoreply: true, holdFollowUp: true,
+  };
+  const broken = await ingestInbound(brokenInput);
+  await persistBufferAttachments(A, broken.ticketId, broken.messageId, [{ filename: "log.txt", contentType: "text/plain", data: Buffer.from("MIRTEST-log") }]);
+  forumIncomplete = true;
+  const brokenMirror = (await pushTicketToDiscord(A, broken.ticketId)).mirror;
+  forumIncomplete = false;
+  await drainDiscordRelay();
+  const resent = calls.find((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST opening message of a broken post"));
+  check("an incomplete post records no seed", brokenMirror?.seed_message_id === null, brokenMirror?.seed_message_id);
+  check("so the opening message is posted again with its files", ((resent?.args[2] ?? []) as { name: string }[]).some((f) => f.name === "log.txt"));
+  followUpIngest(brokenInput, broken);
 
   // A file of the opening message that was stored after the post still reaches Discord, without the text again.
   calls.length = 0;
@@ -591,6 +615,17 @@ async function main() {
     const mentions = await withTenant(A, (c) => c.query("SELECT mentioned_ids FROM ticket_notes WHERE id = $1", [noted]));
     check("a second quick edit reaches the copy too", String(lastEdit?.args[2]).includes("MIRTEST note, edited") && !String(lastEdit?.args[2]).includes("@Tom"), lastEdit?.args);
     check("an edit updates who the note mentions", (mentions.rows[0].mentioned_ids as string[]).length === 0, mentions.rows[0]);
+
+    // A long note's copy carries message.txt, so an edit to a short text posts the copy again, without the file.
+    const longNote = await writeNote(["MIRTEST long note", ...Array.from({ length: 40 }, (_, i) => `para ${i} ${"n".repeat(200)}`)].join("\n\n"));
+    const longCopy = await copiesOf(longNote);
+    const longPosted = calls.filter((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST long note")).at(-1);
+    check("a long note's copy carries message.txt", longCopy.length === 1 && ((longPosted?.args[2] ?? []) as { name: string }[]).some((f) => f.name === "message.txt"));
+    await editNote(A, longNote, TESS, "MIRTEST long note, now short");
+    await drainDiscordRelay();
+    const repost = calls.filter((c) => c.fn === "postToThread" && String(c.args[1]).includes("MIRTEST long note, now short")).at(-1);
+    check("its edit is posted again with no file, not edited in place",
+      callsFor("editInThread", longCopy[0]).length === 0 && !!repost && !((repost.args[2] ?? []) as unknown[]).length, repost?.args[2]);
 
     // While a send waits, the note can't change, and cancelling the send keeps it.
     await setSendDelay(A, 30);
