@@ -26,6 +26,7 @@ import { $isHeadingNode } from "@lexical/rich-text";
 import { $isListNode } from "@lexical/list";
 import { EDITOR_NODES, MD_TRANSFORMERS, editorTheme, onEditorError } from "@/components/editor/config";
 import { SelectionToolbar, LinkEditorPlugin } from "@/components/editor/plugins";
+import { CodeHighlightPlugin } from "@/components/editor/code-highlight";
 import { cn } from "@/lib/utils";
 
 // The inbox reply composer's rich-text input: the same Lexical node set +
@@ -281,6 +282,7 @@ export function ChatComposer({
           <HistoryPlugin />
           <ListPlugin />
           <LinkPlugin />
+          <CodeHighlightPlugin />
           <MarkdownShortcutPlugin transformers={MD_TRANSFORMERS} />
           <OnChangePlugin onChange={handleChange} ignoreSelectionChange />
           <SelectionToolbar />
