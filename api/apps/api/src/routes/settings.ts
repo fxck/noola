@@ -35,7 +35,7 @@ import {
   getTenantEmailProvider, saveTenantEmailProvider, deleteTenantEmailProvider, rotateInboundHandle,
   resolveTenantByInboundHandle, EmailProviderSecretsUnavailableError, isEmailProvider,
 } from "../email-provider.js";
-import { ingestSendgridInbound, type SendgridPart } from "../sendgrid-inbound.js";
+import { ingestSendgridInbound, readSendgridForm, type PartsReader, type SendgridPart } from "../sendgrid-inbound.js";
 import { getSenderSettingsView, setSenderMode, setBrandName } from "../email-sender.js";
 import { publicApiBase } from "../env.js";
 import { mdToSlack } from "../channels/format.js";
@@ -690,21 +690,10 @@ export default async function settingsRoutes(app: FastifyInstance): Promise<void
     if (!(req as { isMultipart?: () => boolean }).isMultipart?.()) {
       return reply.code(415).send({ error: "expected multipart/form-data (SendGrid Inbound Parse)" });
     }
-    const fields: Record<string, string> = {};
-    const files: SendgridPart[] = [];
+    let fields: Record<string, string>;
+    let files: SendgridPart[];
     try {
-      for await (const part of (req as unknown as { parts: () => AsyncIterableIterator<Record<string, unknown>> }).parts()) {
-        if (part.type === "file") {
-          const buf = await (part.toBuffer as () => Promise<Buffer>)();
-          files.push({
-            filename: (part.filename as string) || "file",
-            contentType: (part.mimetype as string) || "application/octet-stream",
-            data: buf,
-          });
-        } else {
-          fields[part.fieldname as string] = String((part as { value?: unknown }).value ?? "");
-        }
-      }
+      ({ fields, files } = await readSendgridForm((opts) => (req as unknown as { parts: PartsReader }).parts(opts)));
     } catch (e) {
       app.log.warn({ err: e }, "sendgrid inbound multipart parse failed");
       return reply.code(400).send({ error: "malformed multipart payload" });

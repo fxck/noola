@@ -21,6 +21,7 @@ import { backfillSeedFlows } from "./seedflows.js";
 import { runScheduledAutomations } from "./automations.js";
 import { detectSlaBreaches } from "./sla.js";
 import { runScheduledSourceRefresh } from "./sources.js";
+import { MULTIPART_LIMITS } from "./sendgrid-inbound.js";
 import { runGapReviewSweep } from "./gaps.js";
 import { wakeSnoozedTickets } from "./tickets.js";
 import { runBroadcastScheduler } from "./broadcast-scheduler.js";
@@ -142,12 +143,9 @@ await app.register(
     },
 );
 
-// Multipart — only the SendGrid Inbound Parse webhook (POST /email/inbound/sendgrid/:handle) sends
-// multipart/form-data (fields + attachment files). Everything else stays JSON/urlencoded. Routes read
-// it via req.parts(); caps mirror the inbound attachment ceiling (10 files / 10 MB each).
-await app.register(fastifyMultipart, {
-  limits: { fileSize: 10 * 1024 * 1024, files: 10, fields: 40 },
-});
+// Only the SendGrid Inbound Parse webhook (POST /email/inbound/sendgrid/:handle) sends multipart/form-data.
+// Everything else stays JSON or urlencoded.
+await app.register(fastifyMultipart, { limits: MULTIPART_LIMITS });
 
 // Bearer-token session: resolve the token to a session on every request. better-auth is the
 // SOLE authority — the token is resolved against better-auth's server API; no legacy Valkey path

@@ -17,7 +17,7 @@ import type { IngestResult } from "./ingest.js";
 // Message-ID) is identical.
 //
 // SendGrid form fields we read: envelope (JSON {to:[],from}), to/from/cc (header values), subject,
-// text, html, headers (raw header blob — Message-ID + the X-Noola-Origin echo guard + forwarding
+// text, html, charsets, headers (raw header blob - Message-ID + the X-Noola-Origin echo guard + forwarding
 // Delivered-To/X-Original-To), attachments (count) + attachmentN files.
 
 const INBOUND_ATTACH_MAX_BYTES = 10 * 1024 * 1024;
@@ -27,6 +27,79 @@ export interface SendgridPart {
   filename?: string;
   contentType?: string;
   data: Buffer;
+}
+
+// SendGrid posts these fields in the sender's charset and names it in the `charsets` field, so they are read as bytes.
+const CHARSET_FIELDS = new Set(["text", "html", "subject", "from", "to", "cc"]);
+
+// A charset field is cut at 1 MB, the size that busboy allows a plain field.
+const CHARSET_FIELD_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Multipart limits for the inbound webhook, which is the only multipart route.
+ * Attachments past the cap are skipped, so `files` only bounds a hostile form.
+ */
+export const MULTIPART_LIMITS = { fileSize: INBOUND_ATTACH_MAX_BYTES, files: 50, fields: 40 };
+
+interface MultipartPart {
+  type: "file" | "field";
+  fieldname: string;
+  filename?: string;
+  mimetype?: string;
+  value?: unknown;
+  file?: AsyncIterable<unknown> & { truncated?: boolean };
+  toBuffer?: () => Promise<Buffer>;
+}
+
+export type PartsReader = (opts: {
+  isPartAFile: (field: string, contentType: string, filename: string | undefined) => boolean;
+  throwFileSizeLimit: boolean;
+}) => AsyncIterable<MultipartPart>;
+
+/** Drains a SendGrid Inbound Parse form into text fields, decoded with the charsets it names, and attachment files. */
+export async function readSendgridForm(parts: PartsReader): Promise<{ fields: Record<string, string>; files: SendgridPart[] }> {
+  const fields: Record<string, string> = {};
+  const raw = new Map<string, Buffer>();
+  const files: SendgridPart[] = [];
+  const isPartAFile = (field: string, contentType: string, filename: string | undefined) =>
+    filename !== undefined || contentType === "application/octet-stream" || CHARSET_FIELDS.has(field);
+  // A part over the size limit is cut rather than failing the whole email.
+  for await (const part of parts({ isPartAFile, throwFileSizeLimit: false })) {
+    if (part.type !== "file") {
+      fields[part.fieldname] = String(part.value ?? "");
+      continue;
+    }
+    const isField = part.filename === undefined && CHARSET_FIELDS.has(part.fieldname);
+    if (!isField && files.length >= INBOUND_ATTACH_MAX_FILES) {
+      for await (const _chunk of part.file ?? []) { /* skipped */ }
+      continue;
+    }
+    const data = await part.toBuffer!();
+    if (isField) raw.set(part.fieldname, data.subarray(0, CHARSET_FIELD_MAX_BYTES));
+    else if (!part.file?.truncated) files.push({ filename: part.filename || "file", contentType: part.mimetype || "application/octet-stream", data });
+  }
+  const charsets = parseCharsets(fields.charsets);
+  for (const [name, data] of raw) fields[name] = decodeCharset(data, charsets[name]);
+  return { fields, files };
+}
+
+function parseCharsets(json: string | undefined): Record<string, string> {
+  try {
+    const parsed = JSON.parse(json ?? "{}") as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
+  } catch {
+    return {};
+  }
+}
+
+/** `data` decoded as `charset`, or as UTF-8 when the charset is missing or unknown. */
+function decodeCharset(data: Buffer, charset: string | undefined): string {
+  try {
+    return new TextDecoder(charset || "utf-8").decode(data);
+  } catch {
+    return new TextDecoder("utf-8").decode(data);
+  }
 }
 
 export interface SendgridInboundResult {
