@@ -114,6 +114,8 @@ async function runRange(
   if (cfg.teamId) { fParams.push(cfg.teamId); filters.push(`t.team_id = $${fParams.length}`); }
   if (cfg.agentId) { fParams.push(cfg.agentId); filters.push(`t.assignee_id = $${fParams.length}`); }
   const tFilter = ` AND ${filters.join(" AND ")}`;
+  // The bucket unit goes after the filter values, so the filter keeps its parameter numbers.
+  const groupParam = `$${fParams.length + 1}`;
 
   const wantsTicketMetrics = metrics.some((m) =>
     ["volume", "closed", "ttfr_avg", "ttfr_median", "ttfr_p90", "ttr_avg", "ttr_median", "ttr_p90", "sla_fr_rate", "sla_res_rate"].includes(m),
@@ -234,13 +236,13 @@ async function runRange(
         }
         case "csat_avg": case "csat_responses": {
           const r = await c.query(
-            `SELECT to_char(date_trunc($3, cr.created_at), 'YYYY-MM-DD') AS bucket,
+            `SELECT to_char(date_trunc(${groupParam}, cr.created_at), 'YYYY-MM-DD') AS bucket,
                     count(*)::int AS n, round(avg(cr.rating)::numeric, 2) AS avg
                FROM csat_responses cr
                JOIN tickets t ON t.tenant_id = cr.tenant_id AND t.id = cr.ticket_id
               WHERE cr.created_at >= $1 AND cr.created_at < $2${tFilter}
               GROUP BY 1`,
-            [...fParams.slice(0, 2), groupBy, ...fParams.slice(2)].slice(0, fParams.length + 1),
+            [...fParams, groupBy],
           );
           const byBucket = new Map(r.rows.map((x) => [x.bucket as string, x]));
           const totN = r.rows.reduce((a, x) => a + Number(x.n), 0);
@@ -275,14 +277,14 @@ async function runRange(
         }
         case "deflection_rate": {
           const r = await c.query(
-            `SELECT to_char(date_trunc($3, m.created_at), 'YYYY-MM-DD') AS bucket,
+            `SELECT to_char(date_trunc(${groupParam}, m.created_at), 'YYYY-MM-DD') AS bucket,
                     count(*) FILTER (WHERE m.auto)::int AS ai,
                     count(*) FILTER (WHERE m.author_type = 'agent')::int AS agent
                FROM messages m
                JOIN tickets t ON t.tenant_id = m.tenant_id AND t.id = m.ticket_id
               WHERE m.created_at >= $1 AND m.created_at < $2${tFilter}
               GROUP BY 1`,
-            [...fParams.slice(0, 2), groupBy, ...fParams.slice(2)].slice(0, fParams.length + 1),
+            [...fParams, groupBy],
           );
           const rate = (ai: number, agent: number): number | null =>
             ai + agent > 0 ? round1((ai / (ai + agent)) * 100) : null;
