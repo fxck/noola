@@ -76,7 +76,7 @@ export function AiDecisionLine({ decision, attached }: { decision: AutoreplyDeci
         {canViewTrace && (
           <>
             <span aria-hidden className="text-muted-foreground/40"> · </span>
-            <button type="button" onClick={() => setTraceOpen(true)} className="text-primary hover:underline">
+            <button type="button" onClick={() => setTraceOpen(true)} className="text-signal-text hover:underline">
               View trace
             </button>
           </>

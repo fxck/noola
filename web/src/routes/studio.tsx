@@ -536,7 +536,7 @@ export function AgentStudioPage() {
             {isAdmin && (
               <div className="mx-4 mb-3 mt-1 rounded-xl border bg-gradient-to-br from-primary/5 to-transparent p-4 shadow-sm">
                 <div className="flex items-center gap-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
-                  <Sparkles className="size-3.5 text-primary" /> Describe a flow
+                  <Sparkles className="size-3.5 text-signal-text" /> Describe a flow
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
                   Say what to automate in plain English — the AI drafts a typed flow you review, dry-run, and arm.
@@ -610,7 +610,7 @@ export function AgentStudioPage() {
                         // Managed seed flow — read-only on the canvas; edited in its Settings form.
                         <Link to={managed.to} className="min-w-0 flex-1 text-left">
                           <div className="flex items-center gap-1.5">
-                            <Lock className="size-3 shrink-0 text-muted-foreground/60" />
+                            <Lock className="size-3 shrink-0 text-muted-foreground" />
                             <span className="truncate text-sm font-medium">{a.name}</span>
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
@@ -659,7 +659,7 @@ export function AgentStudioPage() {
                       <div className={custom.length > 0 ? "mt-2 border-t" : ""}>
                         <div className="flex items-center gap-2 px-4 pb-1 pt-3">
                           <Lock className="size-3.5 text-muted-foreground/60" />
-                          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">Managed</p>
+                          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Managed</p>
                           <p className="text-xs text-muted-foreground">generated from your Settings — fork one to customize</p>
                         </div>
                         <ul className="divide-y">{managedList.map(row)}</ul>
@@ -711,7 +711,7 @@ export function AgentStudioPage() {
                   className={cn(
                     "hidden items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium sm:flex",
                     liveMode
-                      ? "border-warning/50 bg-warning/10 text-warning"
+                      ? "border-warning/50 bg-warning/5 text-warning"
                       : "text-muted-foreground",
                   )}
                   title={liveMode ? "Live — actions are performed for real" : "Dry run — safe, no side effects"}
@@ -825,7 +825,7 @@ export function AgentStudioPage() {
                     <button className="ml-auto text-muted-foreground hover:text-foreground" onClick={clearRun} aria-label="Dismiss"><XCircle className="size-3.5" /></button>
                   )}
                 </div>
-                <p className="mt-2 text-micro text-muted-foreground/70">
+                <p className="mt-2 text-micro text-muted-foreground">
                   {liveMode
                     ? "Live run — actions performed for real; run recorded in history."
                     : "Dry run — the flow executes but side-effecting steps only report what they'd do."}
@@ -859,7 +859,7 @@ export function AgentStudioPage() {
                               <ul className="mt-1.5 space-y-1">
                                 {r.trace.map((s, i) => (
                                   <li key={i} className="flex items-start gap-1.5">
-                                    <span className={cn("mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-full text-[9px] font-bold text-white", s.ok ? "bg-emerald-500" : "bg-destructive")}>
+                                    <span className={cn("mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-full text-[9px] font-bold", s.ok ? "bg-emerald-500 text-white" : "bg-destructive text-destructive-foreground")}>
                                       {s.ok ? "✓" : "!"}
                                     </span>
                                     <span className="min-w-0">
@@ -904,7 +904,7 @@ export function AgentStudioPage() {
                                 }}
                                 title="Watch this run's recording"
                               >
-                                <PlayCircle className="size-4 shrink-0 text-primary" />
+                                <PlayCircle className="size-4 shrink-0 text-signal-text" />
                                 <span className="flex-1 truncate">Run {ago(rr.createdAt)}</span>
                                 <span className={cn("size-1.5 shrink-0 rounded-full", rr.status === "succeeded" ? "bg-emerald-500" : rr.status === "failed" ? "bg-destructive" : "bg-amber-500")} />
                               </button>

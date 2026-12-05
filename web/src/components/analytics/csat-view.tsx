@@ -87,9 +87,9 @@ function CsatWeeklyChart({ data }: { data: CsatReport["byWeek"] }) {
           })}
         </div>
       </div>
-      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground/60">
+      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground">
         <span>{data[0]?.week.slice(5)}</span>
-        <span className="text-primary">this week</span>
+        <span className="text-signal-text">this week</span>
       </div>
     </div>
   );
@@ -162,7 +162,7 @@ export function CsatView() {
                   description={
                     <>
                       CSAT arrives from auto-surveys sent after tickets close — turn them on in{" "}
-                      <Link to="/settings/surveys" className="font-medium text-primary underline-offset-4 hover:underline">
+                      <Link to="/settings/surveys" className="font-medium text-signal-text underline-offset-4 hover:underline">
                         Settings → Surveys
                       </Link>{" "}
                       and ratings will start landing here.

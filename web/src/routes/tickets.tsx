@@ -601,7 +601,7 @@ export function TicketsPage() {
                           type="button"
                           onClick={() => void removeView(v)}
                           aria-label={`Delete view ${v.name}`}
-                          className="mr-1 rounded p-1 text-muted-foreground/50 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                          className="mr-1 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
                         >
                           <Trash2 className="size-3.5" />
                         </button>

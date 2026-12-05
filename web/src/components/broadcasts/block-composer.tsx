@@ -209,7 +209,7 @@ function BlockInserter({
             aria-label="Add a block"
             aria-expanded={open}
             className={cn(
-              "inline-flex h-6 items-center justify-center gap-1 rounded-full border border-dashed border-border/80 px-1.5 text-xs text-muted-foreground/70 transition-colors duration-150 hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "inline-flex h-6 items-center justify-center gap-1 rounded-full border border-dashed border-border/80 px-1.5 text-xs text-muted-foreground transition-colors duration-150 hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               label ? "px-2.5" : "w-6",
             )}
           >
@@ -282,7 +282,7 @@ function BlockCard({
         >
           <GripVertical className="size-3.5" />
         </button>
-        <span className="text-micro font-semibold uppercase tracking-wider text-muted-foreground/70">
+        <span className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">
           {meta?.label}
         </span>
         <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100">
@@ -408,7 +408,7 @@ function VariableMenu({ onInsert }: { onInsert: (tag: string) => void }) {
             className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-small transition-colors hover:bg-accent"
           >
             <span>{v.label}</span>
-            <code className="shrink-0 font-mono text-micro text-muted-foreground/70">{v.tag}</code>
+            <code className="shrink-0 font-mono text-micro text-muted-foreground">{v.tag}</code>
           </button>
         ))}
         <div role="separator" className="-mx-1 my-1 h-px bg-border/60" />

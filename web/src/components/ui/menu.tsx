@@ -82,9 +82,9 @@ export function MenuItem({
       {Icon && <Icon className={cn("size-3.5 shrink-0", !destructive && "text-muted-foreground")} />}
       {leading}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {hint && <span className="shrink-0 font-mono text-micro text-muted-foreground/70">{hint}</span>}
+      {hint && <span className="shrink-0 font-mono text-micro text-muted-foreground">{hint}</span>}
       {selected !== undefined && (
-        <Check className={cn("size-3.5 shrink-0 text-primary", !selected && "opacity-0")} />
+        <Check className={cn("size-3.5 shrink-0 text-signal-text", !selected && "opacity-0")} />
       )}
     </button>
   );

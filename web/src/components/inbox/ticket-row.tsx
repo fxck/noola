@@ -158,7 +158,7 @@ export function TicketRow({
             )}
             {nerd && ticket.message_count != null && (
               <span
-                className="font-mono text-micro tabular-nums text-muted-foreground/70"
+                className="font-mono text-micro tabular-nums text-muted-foreground"
                 title="messages in this thread"
               >
                 {ticket.message_count}
@@ -166,7 +166,7 @@ export function TicketRow({
             )}
             {ticket.whose_turn === "us" && (
               <CornerUpLeft
-                className="size-3.5 shrink-0 text-muted-foreground/70"
+                className="size-3.5 shrink-0 text-muted-foreground"
                 aria-label="Needs reply"
               />
             )}

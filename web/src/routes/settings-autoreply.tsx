@@ -328,7 +328,7 @@ export function SettingsAutoreplyPage() {
                 <div className="mt-5 space-y-5">
                   {/* Guardrails reassurance */}
                   <div className="flex items-start gap-2.5 rounded-xl border border-primary/25 bg-primary/5 p-4 text-sm">
-                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-signal-text" />
                     <div className="space-y-1">
                       <p className="font-medium">Auto-send stays on a short leash</p>
                       <p className="text-muted-foreground">

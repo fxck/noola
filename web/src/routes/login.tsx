@@ -97,7 +97,7 @@ export function LoginPage() {
                 Demo · <span className="font-medium text-foreground">ales@acme.test</span> / demo1234
               </p>
               <p
-                className="mt-3 text-center font-mono text-micro tabular-nums text-muted-foreground/75"
+                className="mt-3 text-center font-mono text-micro tabular-nums text-muted-foreground"
                 title="made with too much telemetry"
               >
                 build {BUILD_ID} · {BUILD_MODE} · made with too much telemetry

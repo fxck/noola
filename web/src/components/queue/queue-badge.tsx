@@ -15,7 +15,7 @@ export function QueueBadge() {
     <span className="flex items-center gap-1">
       {count > 0 && (
         <span
-          className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-micro font-semibold leading-none tabular-nums text-primary"
+          className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/5 px-1 text-micro font-semibold leading-none tabular-nums text-signal-text"
           aria-label={`${count} pending approval`}
         >
           {count > 99 ? "99+" : count}
@@ -23,7 +23,7 @@ export function QueueBadge() {
       )}
       {activeCount > 0 && (
         <span
-          className="inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-1 py-0.5 text-micro font-semibold leading-none tabular-nums text-primary"
+          className="inline-flex items-center gap-0.5 rounded-full bg-primary/5 px-1 py-0.5 text-micro font-semibold leading-none tabular-nums text-signal-text"
           aria-label={`${activeCount} autopilot jobs running`}
           title={`${activeCount} autopilot ${activeCount === 1 ? "job" : "jobs"} in flight`}
         >

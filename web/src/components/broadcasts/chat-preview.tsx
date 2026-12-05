@@ -13,7 +13,7 @@ const URL_RE = /(https?:\/\/[^\s]+)/g;
 function linkify(text: string): ReactNode[] {
   return text.split(URL_RE).map((part, i) =>
     URL_RE.test(part) ? (
-      <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 break-all">
+      <a key={i} href={part} target="_blank" rel="noreferrer" className="text-signal-text underline underline-offset-2 break-all">
         {part}
       </a>
     ) : (
@@ -69,7 +69,7 @@ export function ChatPreview({
       <div className="flex h-12 shrink-0 items-center gap-2 px-4">
         <span className="text-xs font-medium text-muted-foreground">Preview</span>
         {refreshing && (
-          <Loader2 className="size-3 animate-spin text-muted-foreground/60 motion-reduce:animate-none" />
+          <Loader2 className="size-3 animate-spin text-muted-foreground motion-reduce:animate-none" />
         )}
         {failed && chat != null && (
           <span className="text-xs text-muted-foreground">Couldn't refresh the preview.</span>

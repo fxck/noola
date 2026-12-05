@@ -91,7 +91,7 @@ export function SettingsTagRulesPage() {
           <div className="flex items-start justify-between gap-4 rounded-xl border bg-card p-6 shadow-sm">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                <Sparkles className="size-4 text-primary" /> AI tagging
+                <Sparkles className="size-4 text-signal-text" /> AI tagging
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 On top of the keyword rules below, ask your configured AI model to classify each new
@@ -187,7 +187,7 @@ export function SettingsTagRulesPage() {
           </div>
 
           <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
-            <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+            <Info className="mt-0.5 size-4 shrink-0 text-signal-text" />
             <p>
               These rules run as managed{" "}
               <Link to="/studio" className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline">

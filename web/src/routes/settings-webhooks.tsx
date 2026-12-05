@@ -248,7 +248,7 @@ export function SettingsWebhooksPage() {
             {newSecret && (
               <div className="mb-5 space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-5">
                 <div className="flex items-start gap-2.5">
-                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-signal-text" />
                   <div className="min-w-0 space-y-1">
                     <p className="text-sm font-medium">Signing secret for {newSecret.url}</p>
                     <p className="text-xs text-muted-foreground">

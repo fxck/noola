@@ -457,13 +457,13 @@ export function SettingsIntegrationsPage() {
                                 <div className="flex items-center gap-2">
                                   <span className="text-sm font-semibold text-foreground">{ch.label}</span>
                                   {ch.status === "stub" && (
-                                    <span className="whitespace-nowrap text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
+                                    <span className="whitespace-nowrap text-micro font-medium uppercase tracking-wide text-muted-foreground">
                                       Preview
                                     </span>
                                   )}
                                 </div>
                                 <p className="mt-0.5 text-xs text-muted-foreground">{ch.blurb}</p>
-                                <p className="mt-1.5 text-micro uppercase tracking-wide text-muted-foreground/70">
+                                <p className="mt-1.5 text-micro uppercase tracking-wide text-muted-foreground">
                                   {directionLabel(ch.direction)}
                                 </p>
                               </div>
@@ -751,7 +751,7 @@ export function SettingsIntegrationsPage() {
                           return (
                             <li key={it.id} className="relative flex items-center gap-3 overflow-hidden rounded-xl border bg-card px-4 py-3 pl-5 shadow-sm">
                               <span className={cn("absolute inset-y-0 left-0 w-1", railFor(it))} aria-hidden />
-                              <div className={cn("grid size-9 shrink-0 place-items-center rounded-lg", it.enabled ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>
+                              <div className={cn("grid size-9 shrink-0 place-items-center rounded-lg", it.enabled ? "bg-primary/5 text-signal-text" : "bg-muted text-muted-foreground")}>
                                 <km.Icon className="size-4.5" />
                               </div>
                               <div className="min-w-0 flex-1">
@@ -772,7 +772,7 @@ export function SettingsIntegrationsPage() {
                                   <Button variant="ghost" size="icon" className="size-8" title="Send test" aria-label="Send test" disabled={busy} onClick={() => void onTest(it)}>
                                     {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
                                   </Button>
-                                  <Button variant="ghost" size="icon" className={cn("size-8", it.enabled ? "text-primary" : "text-muted-foreground")} title={it.enabled ? "Disable" : "Enable"} aria-label="Toggle" disabled={busy} onClick={() => void onToggle(it)}>
+                                  <Button variant="ghost" size="icon" className={cn("size-8", it.enabled ? "text-signal-text" : "text-muted-foreground")} title={it.enabled ? "Disable" : "Enable"} aria-label="Toggle" disabled={busy} onClick={() => void onToggle(it)}>
                                     <Power className="size-4" />
                                   </Button>
                                   <Button variant="ghost" size="icon" className="size-8" title="Edit" aria-label="Edit" onClick={() => setDraft(draftFrom(it))}>
@@ -865,15 +865,15 @@ function DnsRecordsTable({ records }: { records: DnsRecord[] }) {
             <tr key={i} className="border-t border-border/60 align-top">
               <td className="whitespace-nowrap px-3 py-1.5 text-muted-foreground">
                 {r.type}
-                {typeof r.priority === "number" && <span className="text-muted-foreground/60"> · {r.priority}</span>}
+                {typeof r.priority === "number" && <span className="text-muted-foreground"> · {r.priority}</span>}
               </td>
               <td className="max-w-[10rem] px-3 py-1.5">
-                <button type="button" className="block max-w-full truncate hover:text-primary" title={`${r.name} (click to copy)`} onClick={() => copy(r.name)}>
+                <button type="button" className="block max-w-full truncate hover:text-signal-text" title={`${r.name} (click to copy)`} onClick={() => copy(r.name)}>
                   {r.name}
                 </button>
               </td>
               <td className="max-w-[16rem] px-3 py-1.5">
-                <button type="button" className="block max-w-full truncate hover:text-primary" title={`${r.value} (click to copy)`} onClick={() => copy(r.value)}>
+                <button type="button" className="block max-w-full truncate hover:text-signal-text" title={`${r.value} (click to copy)`} onClick={() => copy(r.value)}>
                   {r.value}
                 </button>
               </td>
@@ -1402,7 +1402,7 @@ function BlockedHandle({ b }: { b: BlockedSender }) {
     <>
       {b.handle.split(/(\*)/).map((part, i) =>
         part === "*" ? (
-          <span key={i} className="font-semibold text-primary">
+          <span key={i} className="font-semibold text-signal-text">
             *
           </span>
         ) : (
@@ -1560,7 +1560,7 @@ function BlockedSendersSection({ isAdmin }: { isAdmin: boolean }) {
                 {b.reason}
               </span>
             )}
-            <span className="hidden shrink-0 text-micro text-muted-foreground/70 md:block">
+            <span className="hidden shrink-0 text-micro text-muted-foreground md:block">
               {new Date(b.createdAt).toLocaleDateString()}
             </span>
             {isAdmin && (

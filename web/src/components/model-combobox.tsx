@@ -101,7 +101,7 @@ export function ModelCombobox({
                     on && "bg-accent/60",
                   )}
                 >
-                  <Check className={cn("size-3.5 shrink-0", on ? "text-primary opacity-100" : "opacity-0")} />
+                  <Check className={cn("size-3.5 shrink-0", on ? "text-signal-text opacity-100" : "opacity-0")} />
                   <span className="truncate">{m}</span>
                 </button>
               );

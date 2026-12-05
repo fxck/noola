@@ -95,7 +95,7 @@ export function SettingsGapsPage() {
             </p>
 
             <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
-              <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+              <Info className="mt-0.5 size-4 shrink-0 text-signal-text" />
               <p>The review needs a hosted model, so no conversations are reviewed on the managed baseline.</p>
             </div>
           </div>

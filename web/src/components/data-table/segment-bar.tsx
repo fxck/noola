@@ -344,7 +344,7 @@ function SegmentList({
                   className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-1 text-left text-sm"
                 >
                   <Check
-                    className={cn("size-4 shrink-0", isApplied ? "text-primary opacity-100" : "opacity-0")}
+                    className={cn("size-4 shrink-0", isApplied ? "text-signal-text opacity-100" : "opacity-0")}
                   />
                   <span className="truncate">{seg.name}</span>
                 </button>

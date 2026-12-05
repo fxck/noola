@@ -24,13 +24,14 @@
   --muted-foreground: #6e6c64;
   --accent: #ecece8; /* hover fill */
   --accent-foreground: #1a1915;
-  --destructive: #d9553f; /* warm-red, not raw tailwind red */
+  --destructive: #d91f00; /* warm-red, not raw tailwind red */
   --destructive-foreground: #ffffff;
   --success: #3e9b79; /* evergreen, not acid */
   --success-foreground: #ffffff;
-  --warning: #efa43c; /* warning == the signal amber */
+  --warning: #d97e00; /* a deeper amber than the signal, so warning text reads on light surfaces */
   --warning-foreground: #241708; /* dark ink on amber, mirrors primary-foreground */
   --primary-hover: #d98a22; /* signal-600 — amber hover/press */
+  --signal-text: #d97e00; /* amber for text and icons, deeper than the fill so it reads on light surfaces */
   --info: #5e7c9e; /* slate-blue — in-progress / neutral-active, used sparingly */
   --info-foreground: #ffffff;
   --border: #dfded9; /* hairline */
@@ -78,9 +79,10 @@
   --destructive-foreground: #1a0e0a;
   --success: #4fb08d;
   --success-foreground: #06140e;
-  --warning: #efa43c;
+  --warning: #ef9921;
   --warning-foreground: #241708;
   --primary-hover: #d98a22;
+  --signal-text: #efa43c;
   --info: #7a99b8; /* lighter slate-blue for the dark canvas */
   --info-foreground: #0d1520;
   --border: #2e2d27;
@@ -107,6 +109,7 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-signal-text: var(--signal-text);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-primary-hover: var(--primary-hover);

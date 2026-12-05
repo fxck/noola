@@ -40,7 +40,7 @@ export function TicketPresence({ ticketId }: { ticketId: string }) {
         </span>
       )}
       {typers.length > 0 && (
-        <span className="flex items-center gap-1.5 text-primary">
+        <span className="flex items-center gap-1.5 text-signal-text">
           <TypingDots />
           {typers.length === 1 ? `${typers[0].name} is typing…` : `${typers.length} people typing…`}
         </span>

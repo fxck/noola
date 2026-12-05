@@ -108,7 +108,7 @@ export function CollectionRail({
     );
   } else if (sorted.length === 0) {
     body = (
-      <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground/70">
+      <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">
         No collections yet. Group related articles so they're easier to find.
       </p>
     );
@@ -220,7 +220,7 @@ export function CollectionRail({
         )}
 
         <div className="mb-1 mt-3 flex items-center justify-between px-2">
-          <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground/80">
+          <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground">
             Collections
           </span>
           <button

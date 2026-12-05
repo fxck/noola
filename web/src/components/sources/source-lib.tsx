@@ -84,7 +84,7 @@ export const STATUS_META: Record<
   { label: string; className: string }
 > = {
   pending: { label: "Pending", className: "border-transparent bg-muted text-muted-foreground" },
-  syncing: { label: "Syncing", className: "border-primary/25 bg-primary/10 text-primary" },
+  syncing: { label: "Syncing", className: "border-primary/25 bg-primary/5 text-signal-text" },
   ok: { label: "Synced", className: "border-success/25 bg-success/10 text-success" },
   error: { label: "Error", className: "border-destructive/30 bg-destructive/10 text-destructive" },
 };
@@ -109,7 +109,7 @@ export function StatusDot({ status, title }: { status: SourceStatus; title?: str
       className="inline-flex size-3.5 shrink-0 items-center justify-center"
     >
       {status === "syncing" ? (
-        <Loader2 className="size-3 animate-spin text-primary motion-reduce:animate-none" />
+        <Loader2 className="size-3 animate-spin text-signal-text motion-reduce:animate-none" />
       ) : (
         <span className={cn("size-2 rounded-full", STATUS_DOT[status])} />
       )}

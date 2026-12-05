@@ -239,7 +239,7 @@ export function QualityView() {
                       <span className="text-muted-foreground/40">·</span>
                       <span>{relativeTime(s.scored_at)}</span>
                     </div>
-                    {s.rationale && <p className="mt-0.5 truncate text-xs text-muted-foreground/80">{s.rationale}</p>}
+                    {s.rationale && <p className="mt-0.5 truncate text-xs text-muted-foreground">{s.rationale}</p>}
                   </div>
                   <div className="pointer-events-none relative hidden shrink-0 items-center gap-3 sm:flex">
                     <SubScore label="Res" value={s.resolution} />

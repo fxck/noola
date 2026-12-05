@@ -80,7 +80,7 @@ function WeeklyChart({ data }: { data: SpamReport["byWeek"] }) {
           </div>
         ))}
       </div>
-      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground/60">
+      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground">
         <span>{data[0]?.week.slice(5)}</span>
         <span>{data[data.length - 1]?.week.slice(5)}</span>
       </div>

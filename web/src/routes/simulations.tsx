@@ -219,7 +219,7 @@ export function TestBenchView({ viewSwitch }: { viewSwitch?: ReactNode }) {
                       style={{ left: `${Math.max(0, Math.min(100, latest.avg_score))}%` }}
                     />
                   </div>
-                  <div className="mt-1 flex justify-between text-micro tabular-nums text-muted-foreground/60">
+                  <div className="mt-1 flex justify-between text-micro tabular-nums text-muted-foreground">
                     <span>0</span><span>poor</span><span>fair</span><span>good</span><span>100</span>
                   </div>
                 </div>
