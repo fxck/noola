@@ -57,7 +57,7 @@ export async function getWorkload(tenantId: string): Promise<WorkloadReport> {
       `SELECT count(*) FILTER (WHERE status = 'open')::int AS open,
               count(*) FILTER (WHERE status = 'open' AND whose_turn = 'us' AND support_mode = 'staffed')::int AS waiting,
               count(*) FILTER (WHERE status = 'open' AND assignee_id IS NULL)::int AS unassigned
-         FROM tickets`,
+         FROM tickets WHERE spam_at IS NULL`,
     );
     // Every agent appears (LEFT JOIN from users), so an idle agent reads 0/0/0 instead of
     // vanishing — the workload view is exactly for spotting imbalance.
@@ -67,7 +67,7 @@ export async function getWorkload(tenantId: string): Promise<WorkloadReport> {
               count(t.id) FILTER (WHERE t.status = 'open' AND t.whose_turn = 'us' AND t.support_mode = 'staffed')::int AS waiting,
               count(t.id) FILTER (WHERE t.status = 'closed' AND t.closed_at >= date_trunc('day', now()))::int AS closed_today
          FROM users u
-         LEFT JOIN tickets t ON t.tenant_id = u.tenant_id AND t.assignee_id = u.id
+         LEFT JOIN tickets t ON t.tenant_id = u.tenant_id AND t.assignee_id = u.id AND t.spam_at IS NULL
         GROUP BY u.id, u.name, u.role, u.out_of_office, u.ooo_until
         ORDER BY open DESC, agent_name`,
     );
@@ -80,7 +80,7 @@ export async function getWorkload(tenantId: string): Promise<WorkloadReport> {
               count(t.id) FILTER (WHERE t.status = 'open' AND t.assignee_id IS NULL)::int AS unassigned,
               count(t.id) FILTER (WHERE t.status = 'closed' AND t.closed_at >= date_trunc('day', now()))::int AS closed_today
          FROM teams tm
-         LEFT JOIN tickets t ON t.tenant_id = tm.tenant_id AND t.team_id = tm.id
+         LEFT JOIN tickets t ON t.tenant_id = tm.tenant_id AND t.team_id = tm.id AND t.spam_at IS NULL
         GROUP BY tm.tenant_id, tm.id, tm.name, tm.emoji
         ORDER BY open DESC, team_name`,
     );
@@ -117,23 +117,24 @@ export async function getOverview(tenantId: string): Promise<AnalyticsOverview> 
       `SELECT count(*)::int AS total,
               count(*) FILTER (WHERE status = 'open')::int AS open,
               count(*) FILTER (WHERE status = 'closed')::int AS closed
-         FROM tickets`,
+         FROM tickets WHERE spam_at IS NULL`,
     );
     const byPriorityR = await c.query(
-      `SELECT priority, count(*)::int AS count FROM tickets GROUP BY priority`,
+      `SELECT priority, count(*)::int AS count FROM tickets WHERE spam_at IS NULL GROUP BY priority`,
     );
     const byChannelR = await c.query(
-      `SELECT channel_type AS channel, count(*)::int AS count FROM tickets GROUP BY channel_type ORDER BY count DESC`,
+      `SELECT channel_type AS channel, count(*)::int AS count FROM tickets WHERE spam_at IS NULL GROUP BY channel_type ORDER BY count DESC`,
     );
     const bySentimentR = await c.query(
       `SELECT count(*) FILTER (WHERE sentiment = 'positive')::int AS positive,
               count(*) FILTER (WHERE sentiment = 'neutral')::int  AS neutral,
               count(*) FILTER (WHERE sentiment = 'negative')::int AS negative
-         FROM tickets`,
+         FROM tickets WHERE spam_at IS NULL`,
     );
     const topTagsR = await c.query(
       `SELECT tag, count(*)::int AS count
          FROM tickets, unnest(tags) AS tag
+        WHERE spam_at IS NULL
         GROUP BY tag ORDER BY count DESC, tag LIMIT 8`,
     );
     const resolutionR = await c.query(
@@ -142,7 +143,7 @@ export async function getOverview(tenantId: string): Promise<AnalyticsOverview> 
               percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM (closed_at - created_at))) AS p90_s,
               count(*)::int AS closed_count
          FROM tickets
-        WHERE status = 'closed' AND closed_at IS NOT NULL AND closed_at >= created_at`,
+        WHERE status = 'closed' AND closed_at IS NOT NULL AND closed_at >= created_at AND spam_at IS NULL`,
     );
     // Time-to-first-response — the first agent reply per ticket, minus ticket creation.
     const responseR = await c.query(
@@ -151,6 +152,7 @@ export async function getOverview(tenantId: string): Promise<AnalyticsOverview> 
                 (SELECT min(m.created_at) FROM messages m
                   WHERE m.ticket_id = t.id AND m.tenant_id = t.tenant_id AND m.author_type = 'agent') AS first_resp
            FROM tickets t
+          WHERE t.spam_at IS NULL
        )
        SELECT avg(extract(epoch FROM (first_resp - created_at))) AS avg_s,
               percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM (first_resp - created_at))) AS median_s,
@@ -168,7 +170,7 @@ export async function getOverview(tenantId: string): Promise<AnalyticsOverview> 
                 FILTER (WHERE t.status = 'closed' AND t.closed_at IS NOT NULL AND t.closed_at >= t.created_at) AS avg_res_s
          FROM tickets t
          JOIN users u ON u.id = t.assignee_id AND u.tenant_id = t.tenant_id
-        WHERE t.assignee_id IS NOT NULL
+        WHERE t.assignee_id IS NOT NULL AND t.spam_at IS NULL
         GROUP BY t.assignee_id, u.name
         ORDER BY assigned DESC, agent_name
         LIMIT 20`,
@@ -176,19 +178,20 @@ export async function getOverview(tenantId: string): Promise<AnalyticsOverview> 
     const volumeR = await c.query(
       `SELECT to_char(date_trunc('day', created_at), 'YYYY-MM-DD') AS day, count(*)::int AS count
          FROM tickets
-        WHERE created_at > now() - interval '14 days'
+        WHERE created_at > now() - interval '14 days' AND spam_at IS NULL
         GROUP BY 1 ORDER BY 1`,
     );
     // Ticket volume by detected language — nulls (undetected) roll up into a single "unknown" bucket.
     const byLanguageR = await c.query(
       `SELECT COALESCE(locale, 'unknown') AS locale, count(*)::int AS count
-         FROM tickets GROUP BY 1 ORDER BY count DESC, locale`,
+         FROM tickets WHERE spam_at IS NULL GROUP BY 1 ORDER BY count DESC, locale`,
     );
     const deflectionR = await c.query(
       `SELECT count(*) FILTER (WHERE auto)::int AS ai_messages,
               count(*) FILTER (WHERE author_type = 'agent')::int AS agent_messages,
               count(DISTINCT ticket_id) FILTER (WHERE auto)::int AS auto_replied_tickets
-         FROM messages`,
+         FROM messages m
+        WHERE NOT EXISTS (SELECT 1 FROM tickets t WHERE t.tenant_id = m.tenant_id AND t.id = m.ticket_id AND t.spam_at IS NOT NULL)`,
     );
 
     const t = totalsR.rows[0] as Record<string, unknown>;
@@ -401,7 +404,7 @@ export async function getOpsDashboard(tenantId: string): Promise<OpsDashboard> {
               count(*) FILTER (WHERE status = 'open' AND snoozed_until > now())::int AS snoozed,
               count(*) FILTER (WHERE created_at >= date_trunc('day', now()))::int AS created_today,
               count(*) FILTER (WHERE status = 'closed' AND closed_at >= date_trunc('day', now()))::int AS closed_today
-         FROM tickets`,
+         FROM tickets WHERE spam_at IS NULL`,
     );
     // Oldest customer-waiting conversations: age anchor is the LAST customer message (falls
     // back to updated_at) — "how long have they been waiting on us", not ticket age.
@@ -414,7 +417,7 @@ export async function getOpsDashboard(tenantId: string): Promise<OpsDashboard> {
                             AND m.author_type = 'customer'), t.updated_at) AS waiting_since
          FROM tickets t
          LEFT JOIN contacts co ON co.tenant_id = t.tenant_id AND co.id = t.contact_id
-        WHERE t.status = 'open' AND t.whose_turn = 'us' AND t.support_mode = 'staffed'
+        WHERE t.status = 'open' AND t.whose_turn = 'us' AND t.support_mode = 'staffed' AND t.spam_at IS NULL
           AND (t.snoozed_until IS NULL OR t.snoozed_until <= now())
         ORDER BY waiting_since ASC
         LIMIT 8`,
@@ -506,7 +509,7 @@ export async function getCsatReport(tenantId: string, weeks = 12): Promise<CsatR
       `SELECT u.id AS agent_id, u.name AS agent_name,
               (SELECT count(*)::int FROM tickets t
                  WHERE t.tenant_id = u.tenant_id AND t.assignee_id = u.id
-                   AND t.status = 'closed' AND t.closed_at > now() - make_interval(weeks => $1)) AS closed,
+                   AND t.status = 'closed' AND t.closed_at > now() - make_interval(weeks => $1) AND t.spam_at IS NULL) AS closed,
               (SELECT count(*)::int FROM csat_responses cr
                  JOIN tickets t ON t.tenant_id = cr.tenant_id AND t.id = cr.ticket_id
                  WHERE cr.tenant_id = u.tenant_id AND t.assignee_id = u.id
@@ -523,7 +526,7 @@ export async function getCsatReport(tenantId: string, weeks = 12): Promise<CsatR
                  ) fr
                  WHERE t.tenant_id = u.tenant_id AND t.assignee_id = u.id
                    AND t.created_at > now() - make_interval(weeks => $1)
-                   AND fr.first_resp IS NOT NULL AND fr.first_resp >= t.created_at) AS avg_fr_h
+                   AND fr.first_resp IS NOT NULL AND fr.first_resp >= t.created_at AND t.spam_at IS NULL) AS avg_fr_h
          FROM users u
         ORDER BY closed DESC, agent_name`,
       [windowWeeks],
