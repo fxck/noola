@@ -1,5 +1,6 @@
 import { withTenant } from "@repo/db";
-import { getSlaPolicy, computeSla } from "./sla.js";
+import { getSlaPolicy, computeSla, type SlaTicketInput } from "./sla.js";
+import { SLA_PAUSES_SQL } from "./sla-sql.js";
 
 // Report builder-lite (Wave 4, item 14) — a typed metrics catalog + one engine that turns a
 // report config {metrics, range, groupBy, team/agent filter, compare} into bucketed series.
@@ -94,6 +95,7 @@ interface TicketRowLite {
   status: string;
   support_mode?: string;
   spam_at?: string | null;
+  sla_pauses?: SlaTicketInput["sla_pauses"];
 }
 
 async function runRange(
@@ -128,7 +130,8 @@ async function runRange(
       const cr = await c.query(
         `SELECT t.created_at, t.closed_at, t.status, t.support_mode, t.spam_at,
                 (SELECT min(m.created_at) FROM messages m
-                   WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id AND m.author_type = 'agent') AS first_response_at
+                   WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id AND m.author_type = 'agent') AS first_response_at,
+                ${wantsSla ? SLA_PAUSES_SQL : "NULL"} AS sla_pauses
            FROM tickets t
           WHERE t.created_at >= $1 AND t.created_at < $2 AND t.merged_into IS NULL${tFilter}
           LIMIT 50000`,

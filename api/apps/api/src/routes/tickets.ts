@@ -7,7 +7,7 @@ import { listParticipants, addParticipant, removeParticipant } from "../particip
 import { outboundLanguage } from "../translate.js";
 import { tenanted } from "../http/tenant.js";
 import { isUuid } from "../subscription-topics.js";
-import { getSlaPolicy, computeSla, type TicketSla } from "../sla.js";
+import { withSla } from "../sla.js";
 import {
   listTickets, queryTickets, getTicketDetail, getReplyChannels, patchTicket, listUsers, assignTicket, setTicketTeam, setTicketStatus,
   snoozeTicket, mergeTicket, TICKET_PRIORITIES, viewFilter, tableFilter, laneTotals,
@@ -31,11 +31,6 @@ import { getTicketMirror, pushTicketToDiscord, mirrorUrl, requestMirrorSync, mir
 import { tenantSupportAddress, stripOwnCcAddresses } from "../email.js";
 import { tenantReplyAddress } from "../email-provider.js";
 
-// Attach computed SLA state to ticket rows (policy loaded once; null when disabled).
-async function withSla<T extends TicketRow>(tenantId: string, rows: T[]): Promise<(T & { sla: TicketSla | null })[]> {
-  const policy = await getSlaPolicy(tenantId);
-  return rows.map((r) => ({ ...r, sla: computeSla(policy, r) }));
-}
 
 // The table's status filter. "spam" lists only spam-hidden tickets, whatever their status.
 function tableStatus(status: string | undefined): Pick<TicketQuery, "status" | "spam"> {
@@ -175,7 +170,7 @@ export default async function ticketRoutes(app: FastifyInstance): Promise<void> 
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     const ticket = await snoozeTicket(tenantId, (req.params as { id: string }).id, parsed.data.until);
     if (!ticket) return reply.code(404).send({ error: "ticket_not_found" });
-    return { ticket };
+    return { ticket: (await withSla(tenantId, [ticket]))[0] };
   }));
 
   // Merge this (duplicate) ticket into another (canonical): move messages, close + flag it. Audited.
@@ -269,7 +264,7 @@ export default async function ticketRoutes(app: FastifyInstance): Promise<void> 
       if (patch.priority !== undefined) emitDomainEvent(tenantId, "ticket.priority_changed", { ticketId: tid, priority: ticket.priority });
       if (patch.tags !== undefined) emitDomainEvent(tenantId, "ticket.tagged", { ticketId: tid, tags: ticket.tags });
       if (patch.typeId !== undefined) emitDomainEvent(tenantId, "ticket.type_changed", { ticketId: tid, typeId: ticket.type_id });
-      return { ticket };
+      return { ticket: (await withSla(tenantId, [ticket]))[0] };
     } catch (err) {
       if ((err as { code?: string }).code === "23503") return reply.code(400).send({ error: "invalid type" });
       throw err;

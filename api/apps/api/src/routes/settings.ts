@@ -51,6 +51,7 @@ import {
 } from "../slack-triage.js";
 import { searchTicketIds } from "../search.js";
 import { hydrateTickets } from "../tickets.js";
+import { withSla } from "../sla.js";
 import { getTranslationSettings, putTranslationSettings } from "../translate.js";
 import { getTagConfig, replaceTagConfig } from "../tagrules.js";
 import { getClassificationConfig, replaceClassificationConfig } from "../classification.js";
@@ -1186,7 +1187,7 @@ export default async function settingsRoutes(app: FastifyInstance): Promise<void
     const q = (req.query as { q?: string } | undefined)?.q ?? "";
     try {
       const ids = await searchTicketIds(tenantId, q);
-      return { tickets: await hydrateTickets(tenantId, ids) };
+      return { tickets: await withSla(tenantId, await hydrateTickets(tenantId, ids)) };
     } catch (err) {
       app.log.error({ err }, "search failed");
       return reply.code(502).send({ error: "search unavailable" });
