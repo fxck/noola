@@ -586,6 +586,12 @@ export async function relayTicketMessage(tenantId: string, ticketId: string, mes
   await enqueueRelay("message", tenantId, ticketId, `message:${messageId}`, { messageId });
 }
 
+/** Queues a failed delivery report for the ticket's mirror thread. */
+export async function relayReportToMirror(tenantId: string, ticketId: string, reportId: string): Promise<void> {
+  if (!(await ticketHasMirrorRow(tenantId, ticketId))) return;
+  await enqueueRelay("report", tenantId, ticketId, `report:${reportId}`, { reportId });
+}
+
 /**
  * Relay an internal note authored IN NOOLA into the ticket's mirror thread, so the team collaborating
  * in Discord sees the note the same way they see one typed in the thread. Durable via the relay outbox
@@ -682,11 +688,33 @@ export async function deliverRelayRow(row: RelayRow): Promise<DeliverResult> {
     return deliverMessageRelay(tp, mirror, row.tenant_id, row.ticket_id, messageId, relayNonce(row.id));
   }
   if (row.kind === "note") return deliverNoteRelay(tp, mirror, row);
+  if (row.kind === "report") return deliverReportRelay(tp, mirror, row.tenant_id, String(row.payload.reportId ?? ""), relayNonce(row.id));
   if (row.kind === "note_edit") return deliverNoteEditRelay(tp, mirror, row);
   if (row.kind === "react") {
     return deliverReactRelay(tp, String(row.payload.threadId ?? ""), String(row.payload.discordMessageId ?? ""), String(row.payload.emoji ?? ""), row.payload.remove === true);
   }
   return { ok: false, retriable: false, error: `unknown relay kind ${(row as RelayRow).kind}` };
+}
+
+/** Posts a failed delivery report as one line in the mirror thread. */
+async function deliverReportRelay(tp: MirrorTransport, mirror: MirrorRef, tenantId: string, reportId: string, nonce: string): Promise<DeliverResult> {
+  try {
+    const r = await withTenant(tenantId, (c) =>
+      c.query<{ recipient: string | null; reporter: string | null; detail: string | null }>(
+        "SELECT recipient, reporter, detail FROM mail_reports WHERE id = $1",
+        [reportId],
+      ),
+    );
+    const report = r.rows[0];
+    if (!report) return { ok: true, retriable: false, error: "report gone" };
+    const to = report.recipient ? ` to ${report.recipient}` : "";
+    const by = report.reporter ? ` _(reported by ${report.reporter})_` : "";
+    const text = `${MIRROR_DIVIDER}\n❌ **Delivery failed**${to}${by}${report.detail ? `\n> ${report.detail}` : ""}`;
+    const posted = await tp.postToThread(mirror.post_thread_id, text, [], undefined, { nonce, suppressEmbeds: true });
+    return posted ? { ok: true, retriable: false } : { ok: false, retriable: true, error: "thread unreachable" };
+  } catch (e) {
+    return { ok: false, retriable: true, error: (e as Error)?.message ?? String(e) };
+  }
 }
 
 /** Posts the files of the post's opening message that were stored after the post, which already shows the message. */

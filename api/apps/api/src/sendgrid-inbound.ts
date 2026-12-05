@@ -114,10 +114,10 @@ export interface SendgridInboundResult {
   rawMime?: boolean;
 }
 
-/** Read a single-line header value out of SendGrid's raw `headers` blob (case-insensitive). */
+/** Read a header value out of SendGrid's raw `headers` blob (case-insensitive), with its folded lines joined. */
 function headerFromBlob(blob: string | undefined, name: string): string | undefined {
   if (!blob) return undefined;
-  const m = new RegExp(`^${name.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}:\\s*(.*)$`, "im").exec(blob);
+  const m = new RegExp(`^${name.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}:[ \\t]*(.*)$`, "im").exec(blob.replace(/\r?\n[ \t]+/g, " "));
   return m ? m[1].trim() : undefined;
 }
 
@@ -190,6 +190,9 @@ export async function ingestSendgridInbound(
     messageId: headerFromBlob(headers, "message-id"), inReplyTo: headerFromBlob(headers, "in-reply-to"),
     references: headerFromBlob(headers, "references"),
     authResults: headerFromBlob(headers, "authentication-results"), returnPath: headerFromBlob(headers, "return-path"),
+    contentType: headerFromBlob(headers, "content-type"), autoSubmitted: headerFromBlob(headers, "auto-submitted"),
+    autoReply: headerFromBlob(headers, "x-autoreply") ?? headerFromBlob(headers, "x-autorespond"),
+    precedence: headerFromBlob(headers, "precedence"),
   };
   const cc = [...parseAddressList(fields.cc), ...parseAddressList(fields.to)]
     .map((a) => a.address)
