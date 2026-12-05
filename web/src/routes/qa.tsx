@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { ClipboardCheck, RefreshCw, Loader2, Sparkles } from "lucide-react";
-import { type QaScore, type QaBand, type QaSummary, type QaAgentRow, type QaCsatCorrelation, BAND_META, BANDS, fetchQa, rescoreTicket, backfillQa, fetchQaAgents, fetchQaCorrelation } from "@/lib/qa";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
+import { ArrowDownWideNarrow, ClipboardCheck, RefreshCw, Loader2, Sparkles, X } from "lucide-react";
+import { type QaScore, type QaBand, type QaSummary, type QaAgentRow, type QaCsatCorrelation, type QaFilters, BAND_META, BANDS, QA_SORTS, fetchQa, rescoreTicket, backfillQa, fetchQaAgents, fetchQaCorrelation } from "@/lib/qa";
 import { relativeTime } from "@/lib/tickets";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -10,10 +10,12 @@ import { ErrorState } from "@/components/ui/error-state";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RowsSkeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toaster";
+import { Menu, MenuItem } from "@/components/ui/menu";
+import { LoadMoreRow } from "@/components/ui/load-more-row";
 
-// Conversation QA — the review surface. A lead scans the weakest-scored conversations, sees the
-// three sub-scores + a one-line rationale, and can re-score after a change. Scoring is automatic on
-// close, so this is mostly read; the backfill action seeds it on an empty tenant.
+// Conversation QA: scored conversations with their three sub-scores and a one-line rationale, newest first.
+// The list filters by band and by human agent, and a Coaching row is the human agent filter.
+// Scoring runs when a ticket closes, so this page is mostly read. The backfill action seeds it on an empty workspace.
 
 // §9 color discipline: semantic red is reserved for the failing band (<50). Mid scores
 // stay muted (amber-free), good scores stay quiet — the ring shape carries them, not tint.
@@ -56,35 +58,88 @@ function ScoreRing({ value, band }: { value: number; band: QaBand }) {
   );
 }
 
+const analyticsRouteApi = getRouteApi("/analytics");
+
 /** The Quality section of the Analytics hub — owns its pane header (§3). */
 export function QualityView() {
+  const navigate = useNavigate();
+  const { band, assignee, sort } = analyticsRouteApi.useSearch();
   const [scores, setScores] = useState<QaScore[] | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [moreLoading, setMoreLoading] = useState(false);
   const [summary, setSummary] = useState<QaSummary | null>(null);
   const [error, setError] = useState(false);
-  const [band, setBand] = useState<QaBand | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // ticket_id being re-scored, or "backfill"
   const [agents, setAgents] = useState<QaAgentRow[]>([]);
   const [corr, setCorr] = useState<QaCsatCorrelation | null>(null);
+  // Each first-page load gets a number, so a response for older filters is dropped.
+  const loadSeq = useRef(0);
 
-  const load = useCallback((b: QaBand | null) => {
-    setScores(null); setError(false);
-    fetchQa(b ?? undefined).then((r) => { setScores(r.scores); setSummary(r.summary); }).catch(() => setError(true));
-  }, []);
+  const setFilters = (patch: QaFilters) =>
+    void navigate({ to: "/analytics", search: { view: "quality", band, assignee, sort, ...patch }, replace: true });
+
+  const load = useCallback(() => {
+    const seq = ++loadSeq.current;
+    setScores(null); setError(false); setHasMore(false);
+    fetchQa({ band, assignee, sort })
+      .then((r) => {
+        if (seq !== loadSeq.current) return;
+        setScores(r.scores); setHasMore(r.hasMore); setSummary(r.summary);
+      })
+      .catch(() => { if (seq === loadSeq.current) setError(true); });
+  }, [band, assignee, sort]);
+
+  // After a re-score, fetches the rows already loaded again without clearing them, so the list keeps its scroll position.
+  // Callers skip it when the filters changed meanwhile, because that already loaded the list again.
+  async function refresh() {
+    const seq = ++loadSeq.current;
+    try {
+      const r = await fetchQa({ band, assignee, sort }, 0, Math.min(Math.max(scores?.length ?? 0, 50), 200));
+      if (seq !== loadSeq.current) return;
+      setScores(r.scores); setHasMore(r.hasMore); setSummary(r.summary); setError(false);
+    } catch {
+      if (seq === loadSeq.current) load();
+    }
+  }
+
+  async function loadMore() {
+    if (!scores || moreLoading) return;
+    const seq = loadSeq.current;
+    setMoreLoading(true);
+    try {
+      const r = await fetchQa({ band, assignee, sort }, scores.length);
+      if (seq !== loadSeq.current) return;
+      setScores((prev) => {
+        const seen = new Set(prev?.map((x) => x.ticket_id));
+        return [...(prev ?? []), ...r.scores.filter((x) => !seen.has(x.ticket_id))];
+      });
+      setHasMore(r.hasMore);
+    } catch {
+      if (seq !== loadSeq.current) return;
+      // Without this, the row that loads more would ask again as soon as it shows.
+      setHasMore(false);
+      toast.error("Couldn't load more conversations.");
+    } finally {
+      setMoreLoading(false);
+    }
+  }
 
   const loadInsights = useCallback(() => {
     fetchQaAgents().then(setAgents).catch(() => setAgents([]));
     fetchQaCorrelation().then(setCorr).catch(() => setCorr(null));
   }, []);
 
-  useEffect(() => { load(band); }, [band, load]);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => { loadInsights(); }, [loadInsights]);
 
   async function rescore(id: string) {
     setBusy(id);
+    const seq = loadSeq.current;
     try {
       await rescoreTicket(id);
       toast.success("Conversation re-scored.");
-      load(band); loadInsights();
+      if (seq === loadSeq.current) void refresh();
+      loadInsights();
     } catch {
       toast.error("Couldn't re-score that conversation.");
     } finally { setBusy(null); }
@@ -92,14 +147,19 @@ export function QualityView() {
 
   async function backfill() {
     setBusy("backfill");
+    const seq = loadSeq.current;
     try {
       const n = await backfillQa();
       toast.success(n > 0 ? `Scored ${n} conversation${n === 1 ? "" : "s"}.` : "Nothing new to score.");
-      load(band); loadInsights();
+      if (seq === loadSeq.current) void refresh();
+      loadInsights();
     } catch {
       toast.error("Couldn't score conversations.");
     } finally { setBusy(null); }
   }
+
+  const assigneeName = assignee ? (agents.find((a) => a.agentId === assignee)?.agentName ?? "One human agent") : null;
+  const sortLabel = QA_SORTS.find((o) => o.key === (sort ?? "newest"))!.label;
 
   return (
     <div className="flex min-h-0 w-full min-w-0 flex-col">
@@ -113,7 +173,46 @@ export function QualityView() {
             </span>
           </span>
         )}
+        {assigneeName && (
+          <button
+            type="button"
+            onClick={() => setFilters({ assignee: undefined })}
+            className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-xs font-medium hover:bg-muted/70"
+            title="Show everyone's conversations"
+          >
+            {assigneeName} <X className="size-3" aria-hidden />
+            <span className="sr-only">Show everyone's conversations</span>
+          </button>
+        )}
         <div className="ml-auto flex items-center gap-2">
+          <Menu
+            align="end"
+            width={160}
+            trigger={(menuOpen, toggle) => (
+              <button
+                type="button"
+                onClick={toggle}
+                aria-label={`Sort conversations: ${sortLabel}`}
+                aria-expanded={menuOpen}
+                className={cn(
+                  "flex h-8 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground",
+                  menuOpen && "bg-muted/60 text-foreground",
+                )}
+              >
+                <ArrowDownWideNarrow className="size-3.5" />
+                {sortLabel}
+              </button>
+            )}
+          >
+            {QA_SORTS.map((o) => (
+              <MenuItem
+                key={o.key}
+                label={o.label}
+                selected={o.key === (sort ?? "newest")}
+                onSelect={() => setFilters({ sort: o.key === "newest" ? undefined : o.key })}
+              />
+            ))}
+          </Menu>
           {summary && summary.scored > 0 && (
             <div
               role="tablist"
@@ -123,9 +222,9 @@ export function QualityView() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={band === null}
-                onClick={() => setBand(null)}
-                className={cn(TAB_BASE, band === null ? TAB_ON : TAB_OFF)}
+                aria-selected={!band}
+                onClick={() => setFilters({ band: undefined })}
+                className={cn(TAB_BASE, !band ? TAB_ON : TAB_OFF)}
               >
                 All <span className={TAB_BADGE}>{summary.scored}</span>
               </button>
@@ -135,7 +234,7 @@ export function QualityView() {
                   type="button"
                   role="tab"
                   aria-selected={band === b}
-                  onClick={() => setBand(band === b ? null : b)}
+                  onClick={() => setFilters({ band: band === b ? undefined : b })}
                   className={cn(TAB_BASE, band === b ? TAB_ON : TAB_OFF)}
                 >
                   {BAND_META[b].label} <span className={TAB_BADGE}>{summary.byBand[b]}</span>
@@ -156,24 +255,35 @@ export function QualityView() {
             <div className="mb-5 grid gap-3 md:grid-cols-2">
               {agents.length > 0 && (
                 <section className="rounded-xl border bg-card p-4">
-                  <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Coaching — by human agent</h3>
-                  <ul className="space-y-2">
+                  <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Coaching by human agent</h3>
+                  <ul className="-mx-2 space-y-0.5">
                     {agents.map((a) => (
-                      <li key={a.agentId} className="flex items-center gap-3">
-                        <span className={`w-8 shrink-0 text-right text-sm font-semibold tabular-nums ${scoreColor(a.avgOverall)}`}>{a.avgOverall}</span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium">{a.agentName}</div>
-                          <div className="text-micro text-muted-foreground">
-                            {a.scored} scored · res {a.avgResolution} · tone {a.avgTone} · compl {a.avgCompleteness}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {BANDS.map((b) => a.byBand[b] > 0 && (
-                            <span key={b} className="inline-flex items-center gap-0.5 text-micro text-muted-foreground" title={BAND_META[b].label}>
-                              <span className="size-1.5 rounded-full" style={{ background: BAND_META[b].dot }} />{a.byBand[b]}
+                      <li key={a.agentId}>
+                        <button
+                          type="button"
+                          aria-pressed={assignee === a.agentId}
+                          title={assignee === a.agentId ? "Show everyone's conversations" : `Show only ${a.agentName}'s conversations`}
+                          onClick={() => setFilters({ assignee: assignee === a.agentId ? undefined : a.agentId })}
+                          className={cn(
+                            "flex w-full items-center gap-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-muted/60",
+                            assignee === a.agentId && "bg-muted",
+                          )}
+                        >
+                          <span className={`w-8 shrink-0 text-right text-sm font-semibold tabular-nums ${scoreColor(a.avgOverall)}`}>{a.avgOverall}</span>
+                          <span className="block min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">{a.agentName}</span>
+                            <span className="block text-micro text-muted-foreground">
+                              {a.scored} scored · res {a.avgResolution} · tone {a.avgTone} · compl {a.avgCompleteness}
                             </span>
-                          ))}
-                        </div>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            {BANDS.map((b) => a.byBand[b] > 0 && (
+                              <span key={b} className="inline-flex items-center gap-0.5 text-micro text-muted-foreground" title={BAND_META[b].label}>
+                                <span className="size-1.5 rounded-full" style={{ background: BAND_META[b].dot }} />{a.byBand[b]}
+                              </span>
+                            ))}
+                          </span>
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -207,14 +317,14 @@ export function QualityView() {
           )}
 
           {error ? (
-            <ErrorState title="Couldn't load QA scores" onRetry={() => load(band)} />
+            <ErrorState title="Couldn't load QA scores" onRetry={load} />
           ) : !scores ? (
             <RowsSkeleton rows={8} />
           ) : scores.length === 0 ? (
             <EmptyState
               icon={ClipboardCheck}
-              title={band ? "No conversations in this band" : "No scored conversations yet"}
-              description={band ? undefined : "Close a ticket, or use “Score conversations” to seed scores."}
+              title={band || assignee ? "No conversations match these filters" : "No scored conversations yet"}
+              description={band || assignee ? undefined : "Close a ticket, or use “Score conversations” to seed scores."}
             />
           ) : (
             <ul className="divide-y overflow-hidden rounded-xl border">
@@ -254,6 +364,7 @@ export function QualityView() {
                   </Button>
                 </li>
               ))}
+              {hasMore && <LoadMoreRow onVisible={() => void loadMore()} loading={moreLoading} />}
             </ul>
           )}
         </div>

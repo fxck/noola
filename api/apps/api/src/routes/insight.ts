@@ -3,7 +3,7 @@ import { PersonaInput, KnowledgeGapUpdateInput, GapDraftInput, ReportConfigInput
 import { tenanted } from "../http/tenant.js";
 import { getOverview, getWorkload, getSlaReport, getOpsDashboard, getCsatReport, getContainment, getSpamReport } from "../analytics.js";
 import { listTopics, ticketsForTopic, reclassifyGeneral } from "../topics.js";
-import { listScores, qaSummary, scoreTicket, backfillScores, qaByAgent, qaCsatCorrelation } from "../qa.js";
+import { listScores, qaSummary, scoreTicket, backfillScores, qaByAgent, qaCsatCorrelation, QA_SORTS, type QaSort } from "../qa.js";
 import { runSimulation, listSimulations, getSimulation } from "../simulate.js";
 import { getPersona, putPersona, personaPrompt } from "../persona.js";
 import { DEFAULT_HANDOFF_RULES } from "../ai-outcome.js";
@@ -91,15 +91,18 @@ export default async function insightRoutes(app: FastifyInstance): Promise<void>
   }));
 
   // ---- Conversation QA (viewer+ reads; scoring is a lead action) --------------
-  // The review list is worst-first by default; ?band filters to one grade. POST re-scores one ticket
-  // or backfills the recent unscored set. Scoring also fires automatically when a ticket closes.
+  // GET lists scored conversations a page at a time, filtered by ?band and ?assignee and ordered by ?sort.
+  // POST re-scores one ticket or backfills the recent unscored set. Scoring also runs when a ticket closes.
   app.get("/qa", tenanted(async (tenantId, req) => {
-    const q = req.query as { band?: string; limit?: string };
-    const [scores, summary] = await Promise.all([
-      listScores(tenantId, { band: q.band || undefined, limit: q.limit ? Number(q.limit) : undefined }),
-      qaSummary(tenantId),
+    const q = req.query as { band?: string; assignee?: string; sort?: string; limit?: string; offset?: string };
+    const assigneeId = q.assignee && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(q.assignee) ? q.assignee : undefined;
+    const int = (v?: string) => (Number.isSafeInteger(Number(v)) ? Number(v) : undefined);
+    const sort = QA_SORTS.includes(q.sort as QaSort) ? (q.sort as QaSort) : undefined;
+    const [page, summary] = await Promise.all([
+      listScores(tenantId, { band: q.band || undefined, assigneeId, sort, limit: int(q.limit) || undefined, offset: int(q.offset) || undefined }),
+      qaSummary(tenantId, assigneeId),
     ]);
-    return { scores, summary };
+    return { scores: page.scores, hasMore: page.hasMore, summary };
   }));
 
   app.post("/qa/tickets/:id/score", tenanted(async (tenantId, req, reply) => {
