@@ -19,7 +19,13 @@ function check(name: string, cond: boolean) {
   else { failures++; console.error(`  FAIL  ${name}`); }
 }
 
+// Its tickets carry ratings and scores that would skew other suites' leaderboards on TestCo.
+async function cleanup() {
+  await withTenant(A, (c) => c.query("DELETE FROM tickets WHERE subject LIKE $1", [`${MARK} %`]));
+}
+
 async function main() {
+  await cleanup();
   // Seed a couple of answerable tickets so the sample isn't empty.
   await ingestInbound({ tenantId: A, authorType: "customer", subject: `${MARK} reset`, body: "how do I reset my password? I'm locked out." });
   const t2 = await ingestInbound({ tenantId: A, authorType: "customer", subject: `${MARK} billing`, body: "I was charged twice on my invoice, need help." });
@@ -63,6 +69,7 @@ async function main() {
   const topics = await listTopics(A);
   check("listTopics carries the surge flag", topics.length > 0 && topics.every((t) => typeof t.surge === "boolean" && typeof t.surgeRatio === "number"));
 
+  await cleanup();
   await appPool.end();
   await relayPool.end();
   if (failures > 0) { console.error(`\nWAVE3B: ${failures} check(s) FAILED`); process.exit(1); }
