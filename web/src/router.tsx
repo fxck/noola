@@ -62,6 +62,7 @@ import { SettingsCustomFieldsPage } from "@/routes/settings-custom-fields";
 import { SettingsTicketTypesPage } from "@/routes/settings-ticket-types";
 import { SettingsIntegrationsPage } from "@/routes/settings-integrations";
 import { SettingsEmailTemplatesPage } from "@/routes/settings-email-templates";
+import { BANDS, QA_SORTS, type QaBand, type QaSort } from "@/lib/qa";
 import { AgentStudioPage } from "@/routes/studio";
 
 interface RouterContext {
@@ -402,11 +403,20 @@ const analyticsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/analytics",
   // ?view selects the Insight section (overview when absent | topics | quality | workload | sla).
-  validateSearch: (search: Record<string, unknown>): { view?: "ops" | "containment" | "spam" | "topics" | "quality" | "workload" | "sla" | "csat" | "reports" } => ({
+  // The Quality section keeps its filters in ?band, ?assignee and ?sort, so going back to it restores them.
+  validateSearch: (search: Record<string, unknown>): {
+    view?: "ops" | "containment" | "spam" | "topics" | "quality" | "workload" | "sla" | "csat" | "reports";
+    band?: QaBand;
+    assignee?: string;
+    sort?: QaSort;
+  } => ({
     view:
       search.view === "ops" || search.view === "containment" || search.view === "spam" || search.view === "topics" || search.view === "quality" || search.view === "workload" || search.view === "sla" || search.view === "csat" || search.view === "reports"
         ? search.view
         : undefined,
+    band: BANDS.includes(search.band as QaBand) ? (search.band as QaBand) : undefined,
+    assignee: typeof search.assignee === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(search.assignee) ? search.assignee : undefined,
+    sort: QA_SORTS.some((o) => o.key === search.sort) ? (search.sort as QaSort) : undefined,
   }),
   beforeLoad: ({ context }) => {
     if (!context.auth.isAuthed) throw redirect({ to: "/login" });

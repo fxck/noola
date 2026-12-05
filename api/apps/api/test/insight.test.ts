@@ -66,9 +66,17 @@ async function main() {
   const rescored = await scoreTicket(A, t2.ticketId);
   check("re-score upserts (one row, stable ticket_id)", rescored?.ticket_id === score?.ticket_id);
   const list = await listScores(A);
-  check("listScores includes the scored ticket", list.some((s) => s.ticket_id === t2.ticketId && s.subject.includes(MARK)));
+  check("listScores lists the newest score first", list.scores[0]?.ticket_id === t2.ticketId && list.scores[0].subject.includes(MARK));
+  const lowest = (await listScores(A, { sort: "lowest" })).scores.map((s) => s.overall);
+  check("listScores sorts by lowest score", lowest.every((v, i) => i === 0 || lowest[i - 1] <= v));
+  const first = await listScores(A, { limit: 1 });
+  const second = await listScores(A, { limit: 1, offset: 1 });
+  check("listScores pages", first.scores.length === 1 && (!first.hasMore || (second.scores.length === 1 && second.scores[0].ticket_id !== first.scores[0].ticket_id)));
+  const nobody = "00000000-0000-0000-0000-000000000000";
+  check("listScores filters by assignee", (await listScores(A, { assigneeId: nobody })).scores.length === 0);
   const summary = await qaSummary(A);
   check("qaSummary counts at least one scored", summary.scored >= 1);
+  check("qaSummary follows the assignee filter", (await qaSummary(A, nobody)).scored === 0);
   check("scoreTicket on unknown ticket → null", (await scoreTicket(A, "00000000-0000-0000-0000-000000000000")) === null);
 
   // ---- DB: persona upsert + isolation ----

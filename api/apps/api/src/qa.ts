@@ -179,20 +179,35 @@ export interface QaListRow extends QaScore {
   assignee_name: string | null;
 }
 
-/** The QA review list: scores joined to their tickets, worst-first by default so leads triage the
- *  weak conversations. band filters to one grade. */
+export const QA_SORTS = ["newest", "oldest", "lowest", "highest"] as const;
+export type QaSort = (typeof QA_SORTS)[number];
+
+// ticket_id breaks ties, so a page boundary never repeats or skips a row.
+const QA_ORDER: Record<QaSort, string> = {
+  newest: "cs.scored_at DESC, cs.ticket_id",
+  oldest: "cs.scored_at ASC, cs.ticket_id",
+  lowest: "cs.overall ASC, cs.scored_at DESC, cs.ticket_id",
+  highest: "cs.overall DESC, cs.scored_at DESC, cs.ticket_id",
+};
+
+/** One page of scored conversations, newest first unless `sort` says otherwise. */
 export async function listScores(
   tenantId: string,
-  opts: { band?: string; limit?: number } = {},
-): Promise<QaListRow[]> {
+  opts: { band?: string; assigneeId?: string; sort?: QaSort; limit?: number; offset?: number } = {},
+): Promise<{ scores: QaListRow[]; hasMore: boolean }> {
   return withTenant(tenantId, async (c) => {
     const params: unknown[] = [];
-    let where = "";
+    const where: string[] = [];
     if (opts.band) {
       params.push(opts.band);
-      where = `WHERE cs.band = $${params.length}`;
+      where.push(`cs.band = $${params.length}`);
     }
-    params.push(Math.min(Math.max(opts.limit ?? 100, 1), 200));
+    if (opts.assigneeId) {
+      params.push(opts.assigneeId);
+      where.push(`t.assignee_id = $${params.length}`);
+    }
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    params.push(limit + 1, Math.max(opts.offset ?? 0, 0));
     const r = await c.query(
       `SELECT cs.ticket_id, cs.overall, cs.resolution, cs.tone, cs.completeness, cs.band,
               cs.rationale, cs.model, cs.scored_at,
@@ -200,12 +215,12 @@ export async function listScores(
          FROM conversation_scores cs
          JOIN tickets t ON t.id = cs.ticket_id AND t.tenant_id = cs.tenant_id
          LEFT JOIN users u ON u.id = t.assignee_id AND u.tenant_id = t.tenant_id
-        ${where}
-        ORDER BY cs.overall ASC, cs.scored_at DESC
-        LIMIT $${params.length}`,
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        ORDER BY ${QA_ORDER[opts.sort ?? "newest"]}
+        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params,
     );
-    return r.rows as QaListRow[];
+    return { scores: (r.rows as QaListRow[]).slice(0, limit), hasMore: r.rows.length > limit };
   });
 }
 
@@ -217,16 +232,19 @@ export interface QaSummary {
 
 const num = (v: unknown): number => (v == null ? 0 : Number(v));
 
-/** Header stats for the QA page: how many scored, the mean, and the band distribution. */
-export async function qaSummary(tenantId: string): Promise<QaSummary> {
+/** Header stats for the QA page: how many scored, the mean, and the band distribution, for one assignee when given. */
+export async function qaSummary(tenantId: string, assigneeId?: string): Promise<QaSummary> {
   return withTenant(tenantId, async (c) => {
     const r = await c.query(
-      `SELECT count(*)::int AS scored, avg(overall) AS avg_overall,
-              count(*) FILTER (WHERE band = 'excellent')::int AS excellent,
-              count(*) FILTER (WHERE band = 'good')::int AS good,
-              count(*) FILTER (WHERE band = 'fair')::int AS fair,
-              count(*) FILTER (WHERE band = 'poor')::int AS poor
-         FROM conversation_scores`,
+      `SELECT count(*)::int AS scored, avg(cs.overall) AS avg_overall,
+              count(*) FILTER (WHERE cs.band = 'excellent')::int AS excellent,
+              count(*) FILTER (WHERE cs.band = 'good')::int AS good,
+              count(*) FILTER (WHERE cs.band = 'fair')::int AS fair,
+              count(*) FILTER (WHERE cs.band = 'poor')::int AS poor
+         FROM conversation_scores cs
+        WHERE $1::uuid IS NULL
+           OR EXISTS (SELECT 1 FROM tickets t WHERE t.tenant_id = cs.tenant_id AND t.id = cs.ticket_id AND t.assignee_id = $1)`,
+      [assigneeId ?? null],
     );
     const row = r.rows[0] as Record<string, unknown>;
     return {

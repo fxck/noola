@@ -1,8 +1,7 @@
 import { api } from "@/lib/api";
 
-// Conversation QA — each handled ticket is scored on resolution / tone / completeness into an
-// overall band. The review list is worst-first so a lead triages the weak conversations. Scoring
-// happens automatically on close; the page can re-score one or backfill the recent unscored set.
+// Conversation QA: each handled ticket is scored on resolution, tone and completeness into an overall band.
+// Scoring runs when a ticket closes. The page can re-score one conversation or backfill the recent unscored ones.
 
 export type QaBand = "excellent" | "good" | "fair" | "poor";
 
@@ -36,9 +35,32 @@ export const BAND_META: Record<QaBand, { label: string; dot: string; text: strin
 
 export const BANDS: QaBand[] = ["excellent", "good", "fair", "poor"];
 
-export async function fetchQa(band?: QaBand): Promise<{ scores: QaScore[]; summary: QaSummary }> {
-  const qs = band ? `?band=${band}` : "";
-  return api<{ scores: QaScore[]; summary: QaSummary }>(`/qa${qs}`);
+export type QaSort = "newest" | "oldest" | "lowest" | "highest";
+
+export const QA_SORTS: { key: QaSort; label: string }[] = [
+  { key: "newest", label: "Newest" },
+  { key: "oldest", label: "Oldest" },
+  { key: "lowest", label: "Lowest score" },
+  { key: "highest", label: "Highest score" },
+];
+
+export interface QaFilters {
+  band?: QaBand;
+  /** A human agent's user id. */
+  assignee?: string;
+  sort?: QaSort;
+}
+
+/** One page of scored conversations, and the band counts for the assignee filter. */
+export async function fetchQa(filters: QaFilters, offset = 0, limit?: number): Promise<{ scores: QaScore[]; hasMore: boolean; summary: QaSummary }> {
+  const qs = new URLSearchParams();
+  if (filters.band) qs.set("band", filters.band);
+  if (filters.assignee) qs.set("assignee", filters.assignee);
+  if (filters.sort) qs.set("sort", filters.sort);
+  if (offset) qs.set("offset", String(offset));
+  if (limit) qs.set("limit", String(limit));
+  const q = qs.toString();
+  return api<{ scores: QaScore[]; hasMore: boolean; summary: QaSummary }>(`/qa${q ? `?${q}` : ""}`);
 }
 
 export async function rescoreTicket(id: string): Promise<QaScore> {
