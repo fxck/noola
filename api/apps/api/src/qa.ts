@@ -108,23 +108,35 @@ function parseModelScore(raw: string): { resolution: number; tone: number; compl
 }
 
 /**
- * Score one ticket and upsert into conversation_scores. Returns null when the ticket has no
- * messages (nothing to score). Uses the tenant's hosted model when it can, else the rule floor.
+ * Whether the ticket `t` has a reply from the team or the AI after the customer first wrote.
+ * The satisfaction survey is not a reply, and deleted messages don't count, so a Discord thread that its author emptied has no customer message.
+ * Open tickets, spam and conversations without such a reply are never scored. Analytics counts the closed ones without a reply.
+ */
+export const HAS_REPLY_SQL = `EXISTS (SELECT 1 FROM messages a
+            WHERE a.tenant_id = t.tenant_id AND a.ticket_id = t.id AND a.author_type = 'agent' AND a.deleted_at IS NULL
+              AND (a.meta->>'survey') IS DISTINCT FROM 'true'
+              AND a.created_at > (SELECT min(f.created_at) FROM messages f
+                                   WHERE f.tenant_id = t.tenant_id AND f.ticket_id = t.id AND f.author_type = 'customer' AND f.deleted_at IS NULL))`;
+
+/**
+ * Score one closed ticket and upsert into conversation_scores. Uses the tenant's hosted model when it can, else the rule floor.
+ * Returns null for a missing, open or spam ticket, or a conversation without a reply from the team or the AI.
  */
 export async function scoreTicket(tenantId: string, ticketId: string): Promise<QaScore | null> {
   const data = await withTenant(tenantId, async (c) => {
     const tr = await c.query(
-      "SELECT subject, status, sentiment, created_at, closed_at FROM tickets WHERE id = $1",
+      `SELECT t.subject, t.status, t.sentiment, t.created_at, t.closed_at FROM tickets t
+        WHERE t.id = $1 AND t.status = 'closed' AND t.spam_at IS NULL AND ${HAS_REPLY_SQL}`,
       [ticketId],
     );
     if (!tr.rowCount) return null;
     const mr = await c.query(
-      "SELECT author_type, body, auto FROM messages WHERE ticket_id = $1 ORDER BY created_at ASC LIMIT 100",
+      "SELECT author_type, body, auto FROM messages WHERE ticket_id = $1 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 100",
       [ticketId],
     );
     return { ticket: tr.rows[0] as TicketFacts, msgs: mr.rows as Msg[] };
   });
-  if (!data || data.msgs.length === 0) return null;
+  if (!data) return null;
 
   const base = ruleScore(data.ticket, data.msgs);
   let scored = base;
@@ -148,11 +160,15 @@ export async function scoreTicket(tenantId: string, ticketId: string): Promise<Q
     }
   }
 
+  // A ticket that someone reopened, merged, marked as spam or emptied of its reply while the model was scoring it keeps no new score.
+  // The row lock waits for such a change to commit, and Postgres then checks the ticket again.
   return withTenant(tenantId, async (c) => {
     const r = await c.query(
       `INSERT INTO conversation_scores
          (tenant_id, ticket_id, overall, resolution, tone, completeness, band, rationale, model, scored_at)
-       VALUES (current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, now())
+       SELECT current_tenant(), t.id, $2, $3, $4, $5, $6, $7, $8, now()
+         FROM tickets t WHERE t.id = $1 AND t.status = 'closed' AND t.spam_at IS NULL AND t.merged_into IS NULL AND ${HAS_REPLY_SQL}
+          FOR SHARE OF t
        ON CONFLICT (tenant_id, ticket_id) DO UPDATE SET
          overall = EXCLUDED.overall, resolution = EXCLUDED.resolution, tone = EXCLUDED.tone,
          completeness = EXCLUDED.completeness, band = EXCLUDED.band, rationale = EXCLUDED.rationale,
@@ -160,7 +176,7 @@ export async function scoreTicket(tenantId: string, ticketId: string): Promise<Q
        RETURNING ticket_id, overall, resolution, tone, completeness, band, rationale, model, scored_at`,
       [ticketId, scored.overall, scored.resolution, scored.tone, scored.completeness, scored.band, scored.rationale, model],
     );
-    return r.rows[0] as QaScore;
+    return (r.rows[0] as QaScore | undefined) ?? null;
   });
 }
 
@@ -349,8 +365,7 @@ export async function backfillScores(tenantId: string, limit = 50): Promise<numb
       `SELECT t.id
          FROM tickets t
          LEFT JOIN conversation_scores cs ON cs.ticket_id = t.id AND cs.tenant_id = t.tenant_id
-        WHERE cs.ticket_id IS NULL
-          AND EXISTS (SELECT 1 FROM messages m WHERE m.ticket_id = t.id AND m.tenant_id = t.tenant_id)
+        WHERE cs.ticket_id IS NULL AND t.status = 'closed' AND t.spam_at IS NULL AND ${HAS_REPLY_SQL}
         ORDER BY t.updated_at DESC
         LIMIT $1`,
       [Math.min(Math.max(limit, 1), 200)],

@@ -7,6 +7,7 @@ import { discordTokensToText, normalizeBlockquotes, plainThreadName } from "./ch
 import { enqueueRelay, deliverRelayNow, relayNonce, type RelayRow, type DeliverResult } from "./discord-relay-outbox.js";
 import { RateLimitError } from "discord.js";
 import { randomUUID } from "node:crypto";
+import { HAS_REPLY_SQL } from "./qa.js";
 
 /** Options a channel-post carries beyond the body (Phase 4). A ticket reply passes none — it
  *  posts plain, pings nothing. A broadcast channel-post may ping ONE role (allowedMentions-gated
@@ -534,6 +535,12 @@ export async function handleMessageDelete(d: MessageDeleteInput): Promise<boolea
     );
     if (!r.rowCount) return false;
     const ticketId = r.rows[0].ticket_id as string;
+    // Deleted messages don't count as a customer message or a reply, so the ticket may no longer qualify for its quality score.
+    await c.query(
+      `DELETE FROM conversation_scores cs USING tickets t
+        WHERE t.id = $1 AND cs.tenant_id = t.tenant_id AND cs.ticket_id = t.id AND NOT ${HAS_REPLY_SQL}`,
+      [ticketId],
+    );
     const remaining = await c.query(
       "SELECT count(*)::int AS n FROM messages WHERE ticket_id = $1 AND author_type = 'customer' AND deleted_at IS NULL",
       [ticketId],

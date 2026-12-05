@@ -212,7 +212,7 @@ function OverviewView() {
               {/* KPI row */}
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
                 <KpiCard icon={Inbox} label="Total" value={String(data.totals.total)} sub={`${data.totals.open} open`} drill={{ status: "all" }} />
-                <KpiCard icon={CheckCircle2} label="Closed" value={String(data.totals.closed)} accent="var(--success)" drill={{ status: "closed" }} />
+                <KpiCard icon={CheckCircle2} label="Closed" value={String(data.totals.closed)} sub={`${data.totals.closedWithoutReply} without a reply`} accent="var(--success)" drill={{ status: "closed" }} />
                 <KpiCard icon={Bot} label="AI deflection" value={`${data.deflection.rate}%`} sub={`${data.deflection.aiMessages} AI replies`} accent="var(--signal-text)" />
                 <KpiCard icon={Clock} label="Avg first response" value={fmtHours(data.responseTime?.avgHours ?? null)} sub={data.responseTime?.medianHours != null ? `median ${fmtHours(data.responseTime.medianHours)}` : undefined} />
                 <KpiCard icon={Clock} label="Avg resolution" value={fmtHours(data.resolution.avgHours)} sub={data.resolution.medianHours != null ? `median ${fmtHours(data.resolution.medianHours)}` : undefined} />

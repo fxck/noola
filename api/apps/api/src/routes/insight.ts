@@ -107,7 +107,7 @@ export default async function insightRoutes(app: FastifyInstance): Promise<void>
 
   app.post("/qa/tickets/:id/score", tenanted(async (tenantId, req, reply) => {
     const score = await scoreTicket(tenantId, (req.params as { id: string }).id);
-    if (!score) return reply.code(404).send({ error: "ticket not found or has no messages" });
+    if (!score) return reply.code(404).send({ error: "ticket not found, or it is open, spam or has no reply to score" });
     return { score };
   }));
 

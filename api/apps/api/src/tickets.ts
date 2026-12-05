@@ -434,6 +434,8 @@ export async function mergeTicket(tenantId: string, sourceId: string, targetId: 
         WHERE id = $2`,
       [targetId, sourceId],
     );
+    // The emptied source is a duplicate, which is never scored. Scoring also locks the ticket before the score, in this order.
+    await c.query("DELETE FROM conversation_scores WHERE ticket_id = $1", [sourceId]);
     // Touch the target so it surfaces as recently active (it just absorbed messages).
     await c.query("UPDATE tickets SET updated_at = now() WHERE id = $1", [targetId]);
     const target = await selectTicket(c, targetId);
@@ -636,6 +638,8 @@ export async function setTicketSpam(
       [ticketId],
     );
     if (!r.rowCount) return null;
+    // Spam is never scored, so the Quality view needs no spam filter.
+    if (spam) await c.query("DELETE FROM conversation_scores WHERE ticket_id = $1", [ticketId]);
     const row = r.rows[0] as { id: string; contact_id: string | null; channel_type: string };
     const contactId = row.contact_id ?? null;
     const channelType = row.channel_type;
@@ -673,7 +677,7 @@ export async function bulkTickets(
   value: string | null,
 ): Promise<string[]> {
   if (ids.length === 0) return [];
-  return withTenant(tenantId, async (c) => {
+  const changed = await withTenant(tenantId, async (c) => {
     let sql: string;
     const params: unknown[] = [ids];
     switch (action) {
@@ -707,6 +711,13 @@ export async function bulkTickets(
     const r = await c.query(`${sql} RETURNING id`, params);
     return r.rows.map((x: { id: string }) => x.id);
   });
+  // Closed tickets are scored like a single close, one at a time so a large selection doesn't burst the model.
+  if (action === "close" && changed.length) {
+    void import("./qa.js")
+      .then(async (m) => { for (const id of changed) await m.scoreTicketBestEffort(tenantId, id); })
+      .catch(() => {});
+  }
+  return changed;
 }
 
 export async function listUsers(tenantId: string): Promise<unknown[]> {

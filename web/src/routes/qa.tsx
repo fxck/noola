@@ -356,12 +356,17 @@ export function QualityView() {
                     <SubScore label="Tone" value={s.tone} />
                     <SubScore label="Compl" value={s.completeness} />
                   </div>
-                  <Button
-                    variant="ghost" size="icon" className="relative shrink-0 text-muted-foreground hover:text-foreground"
-                    title="Re-score" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void rescore(s.ticket_id); }} disabled={busy === s.ticket_id}
-                  >
-                    {busy === s.ticket_id ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <RefreshCw className="size-4" />}
-                  </Button>
+                  {/* Only closed conversations are scored, so a reopened one keeps its last score until it closes again. */}
+                  {s.status === "closed" ? (
+                    <Button
+                      variant="ghost" size="icon" className="relative shrink-0 text-muted-foreground hover:text-foreground"
+                      title="Re-score" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void rescore(s.ticket_id); }} disabled={busy === s.ticket_id}
+                    >
+                      {busy === s.ticket_id ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <RefreshCw className="size-4" />}
+                    </Button>
+                  ) : (
+                    <span className="size-9 shrink-0" aria-hidden />
+                  )}
                 </li>
               ))}
               {hasMore && <LoadMoreRow onVisible={() => void loadMore()} loading={moreLoading} />}
