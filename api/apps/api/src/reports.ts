@@ -107,11 +107,11 @@ async function runRange(
   const from = new Date(fromMs).toISOString();
   const to = new Date(toMs).toISOString();
 
-  const filters: string[] = [];
+  const filters: string[] = ["t.spam_at IS NULL"];
   const fParams: unknown[] = [from, to];
   if (cfg.teamId) { fParams.push(cfg.teamId); filters.push(`t.team_id = $${fParams.length}`); }
   if (cfg.agentId) { fParams.push(cfg.agentId); filters.push(`t.assignee_id = $${fParams.length}`); }
-  const tFilter = filters.length ? ` AND ${filters.join(" AND ")}` : "";
+  const tFilter = ` AND ${filters.join(" AND ")}`;
 
   const wantsTicketMetrics = metrics.some((m) =>
     ["volume", "closed", "ttfr_avg", "ttfr_median", "ttfr_p90", "ttr_avg", "ttr_median", "ttr_p90", "sla_fr_rate", "sla_res_rate"].includes(m),

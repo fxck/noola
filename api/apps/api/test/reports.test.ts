@@ -112,7 +112,7 @@ async function main() {
   const vol = rep.series.find((s) => s.metric === "volume");
   // Other suites may add TestCo tickets, so the report is compared with a direct count of the same window.
   const inWindow = await withTenant(A, (c) =>
-    c.query<{ n: number }>("SELECT count(*)::int AS n FROM tickets WHERE created_at >= $1 AND created_at < now() AND merged_into IS NULL", [weekAgo]),
+    c.query<{ n: number }>("SELECT count(*)::int AS n FROM tickets WHERE created_at >= $1 AND created_at < now() AND merged_into IS NULL AND spam_at IS NULL", [weekAgo]),
   );
   check("volume total counts the seeded window", vol?.total === inWindow.rows[0].n && inWindow.rows[0].n >= 2);
   const ttfr = rep.series.find((s) => s.metric === "ttfr_avg");
