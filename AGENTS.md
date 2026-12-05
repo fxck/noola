@@ -94,6 +94,20 @@ Say **human agent** or **AI agent**, never a bare "agent", in UI copy, comments 
 When the text means both, use a word that covers both, such as "team" or "support".
 Identifiers keep their names (`audience: "agent"`, `authorType`, routes). Older comments and docs follow the rule when they are touched.
 
+## Text that people read
+
+Write every text a user sees the way a person would say it to a colleague.
+That covers the web app, the widget, and the emails and Discord or Slack posts that Noola sends.
+AI coding assistants tend to write compressed, formal sentences that read as machine-made. Read each new string as the user will see it before you finish.
+
+- Plain, everyday words: "immediately", not "at once"; "create", not "make" or "mint"; "can't", not "can no longer".
+- Full sentences with their small words. Never drop "the", "a" or "that" to make a line shorter.
+- Talk to the user as "you" when the action is theirs: "You'll need to reconnect Discord before replies go out."
+- Say what will happen in the future tense: "Will be sent in German", not "Sends in German".
+- One idea per sentence. Don't join clauses with semicolons, colons or dashes, and never use an em dash.
+- Don't wedge a list into the middle of a sentence. Write "Anything that uses the old key, like a webhook, will stop working", not "Whatever uses it, a webhook or a script, stops working at once."
+- Short labels, badges and one-line timeline events can skip the full sentence, but their words stay plain: "SLA paused", "Delivery to anna@example.com failed".
+
 ## Gotchas checklist
 
 - [ ] New service in a prod-shaped project? **Pin** its build to the `*prod` setup — a plain hostname
