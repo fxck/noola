@@ -429,6 +429,22 @@ export async function fetchScheduledReplies(ticketId: string): Promise<Scheduled
   return (await api<{ scheduledReplies: ScheduledReply[] }>(`/tickets/${ticketId}/scheduled-replies`)).scheduledReplies;
 }
 
+/** An automated email about the conversation: a delivery report, a read receipt or an automatic reply. */
+export interface MailReport {
+  id: string;
+  /** Set when the report is about a reply Noola sent. */
+  message_id: string | null;
+  kind: "delivered" | "delayed" | "failed" | "unknown" | "read" | "auto_reply";
+  recipient: string | null;
+  reporter: string | null;
+  detail: string | null;
+  created_at: string;
+}
+
+export async function fetchMailReports(ticketId: string): Promise<MailReport[]> {
+  return (await api<{ reports: MailReport[] }>(`/tickets/${ticketId}/mail-reports`)).reports;
+}
+
 /** Throws a 409 ApiError when the reply is already being sent. */
 /** A cancelled reply as the composer can offer it again. */
 export interface CancelledReply {

@@ -1,3 +1,4 @@
+import { classifyAutomatedEmail, keepMailReport, unmatchedReportReason } from "./automated-email.js";
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 import { relayPool, withTenant } from "@repo/db";
@@ -225,6 +226,12 @@ export interface InboundHeaders {
   references?: string;
   authResults?: string; // Authentication-Results — the DKIM/SPF/DMARC verdicts
   returnPath?: string;
+  /** The markers of an automated email: a report's multipart/report Content-Type and the auto-reply headers. */
+  contentType?: string;
+  autoSubmitted?: string;
+  /** X-Autoreply or X-Autorespond, empty when present without a value. */
+  autoReply?: string;
+  precedence?: string;
 }
 
 export interface InboundEmail {
@@ -340,7 +347,14 @@ export async function handleInboundEmail(
     ? await resolveBroadcastReplyTicket(tenantId, parsed.broadcastRecipientId)
     : null;
   const routeTicketId = parsed.ticketId ?? broadcastTicketId;
-  if (routeTicketId) {
+
+  // A delivery report, read receipt or auto-reply becomes a one-line event on its conversation.
+  // One that belongs to no conversation is dropped, unless it may report a failure, which goes to the Spam lane.
+  const automated = classifyAutomatedEmail(m);
+  if (automated && (await keepMailReport(tenantId, routeTicketId, m, automated))) return null;
+  if (automated && automated.kind !== "failed" && automated.kind !== "unknown") return null;
+
+  if (routeTicketId && !automated) {
     const exists = await withTenant(tenantId, async (c) => {
       const r = await c.query("SELECT status FROM tickets WHERE id = $1", [routeTicketId]);
       if (!r.rowCount) return false;
@@ -373,10 +387,10 @@ export async function handleInboundEmail(
   }
 
   // A reply to a broadcast is never spam, so only other emails go through the spam check.
-  const check = parsed.broadcastRecipientId
+  const check = parsed.broadcastRecipientId || automated
     ? null
     : await screenEmail(tenantId, { fromName: m.fromName ?? "", fromAddress: m.from.toLowerCase(), subject: m.subject ?? "", body });
-  const spam = check?.mark ?? null;
+  const spam = automated ? { kind: "spam" as const, reason: unmatchedReportReason(automated) } : check?.mark ?? null;
   const input: IngestInput = {
     tenantId,
     body,
@@ -400,7 +414,8 @@ export async function handleInboundEmail(
       model: check.model, effort: check.effort, tokensIn: check.tokensIn, tokensOut: check.tokensOut, latencyMs: check.latencyMs,
     });
   }
-  if (spam && result.ticketCreated && spam.kind === "spam") await blockRepeatSender(tenantId, "email", m.from.toLowerCase()).catch(() => {});
+  // A mail server's failed delivery report never blocks the server, or its later reports would be lost.
+  if (spam && !automated && result.ticketCreated && spam.kind === "spam") await blockRepeatSender(tenantId, "email", m.from.toLowerCase()).catch(() => {});
   // A replayed (idempotency-deduped) message already carried its files/cc/quote the first time.
   if (!result.replay) await finishInboundEmail(input, result, m, quoted);
   // Broadcast lazy-promotion FALLBACK: only for a `+b.` reply whose recipient had NO eager conversation
@@ -722,6 +737,9 @@ function mailpitHeaders(h: Record<string, string[]> | undefined): InboundHeaders
     subject: get("subject"), date: get("date"), messageId: get("message-id"),
     inReplyTo: get("in-reply-to"), references: get("references"),
     authResults: get("authentication-results"), returnPath: get("return-path"),
+    contentType: get("content-type"), autoSubmitted: get("auto-submitted"),
+    autoReply: lower.has("x-autoreply") || lower.has("x-autorespond") ? (get("x-autoreply") ?? get("x-autorespond") ?? "") : undefined,
+    precedence: get("precedence"),
   };
 }
 
