@@ -36,7 +36,7 @@ function HelpShell({ children, keyParam }: { children: ReactNode; keyParam: stri
       <header className="border-b">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-5 py-4">
           <Link to="/help" search={keyParam === DEMO_KEY ? {} : { key: keyParam }} className="flex items-center gap-2 font-semibold tracking-tight">
-            <LifeBuoy className="size-5 text-primary" /> Help Center
+            <LifeBuoy className="size-5 text-signal-text" /> Help Center
           </Link>
           <Link to="/login" className="text-sm text-muted-foreground hover:text-foreground">Team sign in</Link>
         </div>
@@ -142,7 +142,7 @@ export function HelpCenterPage() {
                     search={linkSearch({ collection: c.id })}
                     className="group flex items-start gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-primary/40 hover:bg-muted/40"
                   >
-                    <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg" style={{ background: (c.color || "#e8930c") + "22", color: c.color || "var(--primary)" }}>
+                    <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg" style={{ background: (c.color || "#e8930c") + "22", color: c.color || "var(--signal-text)" }}>
                       <BookOpen className="size-5" />
                     </span>
                     <span className="min-w-0 flex-1">
@@ -172,7 +172,7 @@ function SearchResults({ results, keyParam, query }: { results: PublicArticle[] 
     return (
       <div className="rounded-xl border border-dashed p-8 text-center">
         <p className="text-sm text-muted-foreground">No articles match “{query}”.</p>
-        <p className="mt-3 text-sm">Still stuck? <Link to="/help/$slug" params={{ slug: "__contact__" }} search={keyParam === DEMO_KEY ? {} : { key: keyParam }} className="font-medium text-primary hover:underline">Ask us directly →</Link></p>
+        <p className="mt-3 text-sm">Still stuck? <Link to="/help/$slug" params={{ slug: "__contact__" }} search={keyParam === DEMO_KEY ? {} : { key: keyParam }} className="font-medium text-signal-text hover:underline">Ask us directly →</Link></p>
       </div>
     );
   }
@@ -244,11 +244,11 @@ function ArticleView({ slug, keyParam }: { slug: string; keyParam: string }) {
         ) : state === "missing" || !article ? (
           <div className="rounded-xl border border-dashed p-10 text-center">
             <p className="text-sm text-muted-foreground">This article isn't available.</p>
-            <Link to="/help" search={backSearch} className="mt-3 inline-block text-sm font-medium text-primary hover:underline">Back to the Help Center</Link>
+            <Link to="/help" search={backSearch} className="mt-3 inline-block text-sm font-medium text-signal-text hover:underline">Back to the Help Center</Link>
           </div>
         ) : (
           <article>
-            {article.collection_name && <p className="text-xs font-medium uppercase tracking-wide text-primary">{article.collection_name}</p>}
+            {article.collection_name && <p className="text-xs font-medium uppercase tracking-wide text-signal-text">{article.collection_name}</p>}
             <h1 className="mt-1 text-3xl font-semibold tracking-tight text-balance">{article.title}</h1>
             <p className="mt-2 text-xs text-muted-foreground">Updated {relativeTime(article.published_at || article.updated_at)}</p>
             {article.body?.trim() ? (
@@ -333,7 +333,7 @@ function ContactForm({ keyParam }: { keyParam: string }) {
 
       {hasSuggestions && (
         <div className="mt-4 rounded-xl border bg-muted/30 p-4">
-          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-primary"><Sparkles className="size-3.5" /> This might help</p>
+          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-signal-text"><Sparkles className="size-3.5" /> This might help</p>
           {defl!.answer && defl!.answer.text && (
             <p className="mt-2.5 whitespace-pre-wrap border-l-2 border-primary/40 pl-3 text-sm text-foreground/90">{defl!.answer.text}</p>
           )}
@@ -341,7 +341,7 @@ function ContactForm({ keyParam }: { keyParam: string }) {
             <ul className="mt-3 space-y-1.5">
               {defl!.articles.slice(0, 4).map((a) => (
                 <li key={a.slug}>
-                  <Link to="/help/$slug" params={{ slug: a.slug }} search={linkSearch} className="flex items-center gap-2 text-sm text-primary hover:underline">
+                  <Link to="/help/$slug" params={{ slug: a.slug }} search={linkSearch} className="flex items-center gap-2 text-sm text-signal-text hover:underline">
                     <BookOpen className="size-3.5 shrink-0" /> {a.title}
                   </Link>
                 </li>

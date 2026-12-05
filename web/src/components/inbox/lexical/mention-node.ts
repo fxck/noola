@@ -63,7 +63,7 @@ export class MentionNode extends TextNode {
     const dom = super.createDOM(config);
     // Tailwind utility classes — matches the "Looped in" chips on the rendered note.
     dom.className =
-      "rounded bg-warning/15 px-1 font-medium text-warning";
+      "rounded bg-warning/5 px-1 font-medium text-warning";
     return dom;
   }
 

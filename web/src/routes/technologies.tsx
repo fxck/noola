@@ -168,7 +168,7 @@ export function TechnologiesPage() {
                           <td className="px-3 py-2 text-right tabular-nums">{u.companies}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{u.contacts}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{u.project_spend ? formatSpend(u.project_spend, null) : "—"}</td>
-                          <td className={cn("px-3 py-2", "opacity-60 group-hover:opacity-100 group-focus-within:opacity-100")}>
+                          <td className="px-3 py-2">
                             <DrillLinks conditions={versionConditions(u)} compact />
                           </td>
                         </tr>

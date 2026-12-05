@@ -839,7 +839,7 @@ export function KbPage() {
           </div>
         </header>
         {nerd && (
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-4 pb-2 font-mono text-micro tabular-nums text-muted-foreground/80">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-4 pb-2 font-mono text-micro tabular-nums text-muted-foreground">
             {searchMode ? (
               <>
                 <span className="text-foreground/70">
@@ -1057,12 +1057,12 @@ function ArticleRow({
           </span>
           {internal && (
             <span className="shrink-0" title="Internal">
-              <Lock className="size-3 text-muted-foreground/70" aria-hidden />
+              <Lock className="size-3 text-muted-foreground" aria-hidden />
             </span>
           )}
           {a.visibility === "ai" && (
             <span className="shrink-0" title="AI agents">
-              <Bot className="size-3 text-muted-foreground/70" aria-hidden />
+              <Bot className="size-3 text-muted-foreground" aria-hidden />
             </span>
           )}
         </span>
@@ -1071,11 +1071,11 @@ function ArticleRow({
         {!internal && (
           <span className="truncate text-xs text-muted-foreground">{a.body.slice(0, 80) || "—"}</span>
         )}
-        <span className="text-micro text-muted-foreground/70">
+        <span className="text-micro text-muted-foreground">
           Updated {relativeTime(a.updated_at)}
         </span>
         {nerd && (
-          <span className="flex flex-wrap items-center gap-x-1.5 font-mono text-micro tabular-nums text-muted-foreground/70">
+          <span className="flex flex-wrap items-center gap-x-1.5 font-mono text-micro tabular-nums text-muted-foreground">
             <span>{compactNum(a.chunk_count ?? 0)} chunks</span>
             <span className="text-muted-foreground/40">·</span>
             <span>{compactNum(a.char_count ?? a.body.length)} chars</span>
@@ -1110,7 +1110,7 @@ function ArticlePreview({
   return (
     <div className="mx-auto max-w-2xl p-6">
       <div className="mb-4 flex items-center justify-between gap-2">
-        <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
+        <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground">
           Preview
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -1389,7 +1389,7 @@ export function ArticleDetail({
           <div className="border-t pt-4">
             <UsageStat a={a} />
             {nerd && (
-              <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 font-mono text-micro tabular-nums text-muted-foreground/70">
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 font-mono text-micro tabular-nums text-muted-foreground">
                 <span>{compactNum(a.char_count ?? a.body.length)} chars</span>
                 <span className="text-muted-foreground/40">·</span>
                 <span title="all-MiniLM-L6-v2 embedding dimension">{EMBED_DIM}-d</span>
@@ -1399,7 +1399,7 @@ export function ArticleDetail({
 
           {toc.length >= 2 && (
             <nav className="border-t pt-4" aria-label="On this page">
-              <p className="mb-2 flex items-center gap-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground/80">
+              <p className="mb-2 flex items-center gap-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
                 <ListIcon className="size-3.5" /> On this page
               </p>
               <ul className="space-y-1">
@@ -1706,7 +1706,7 @@ export function ArticleEditor({
         </button>
         <span className="ml-auto text-xs tabular-nums text-muted-foreground" aria-live="polite">
           {saveState}
-          <span className="hidden text-muted-foreground/50 sm:inline">
+          <span className="hidden text-muted-foreground sm:inline">
             {" · "}
             {words} {words === 1 ? "word" : "words"}
           </span>
@@ -1735,7 +1735,7 @@ export function ArticleEditor({
         >
           <div className="space-y-3 p-3">
             <div className="space-y-1.5">
-              <div className="text-micro font-semibold uppercase tracking-wider text-muted-foreground/70">
+              <div className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">
                 Collection
               </div>
               <Combobox
@@ -1794,7 +1794,7 @@ export function ArticleEditor({
             readOnly={translating}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Untitled article"
-            className="h-auto border-0 bg-transparent px-0 py-1 text-3xl font-semibold tracking-tight shadow-none placeholder:text-muted-foreground/40 focus-visible:ring-0 md:text-4xl"
+            className="h-auto border-0 bg-transparent px-0 py-1 text-3xl font-semibold tracking-tight shadow-none placeholder:text-muted-foreground focus-visible:ring-0 md:text-4xl"
             aria-label="Article title"
           />
           {/* first-run starter — quiet, disappears the moment writing starts */}

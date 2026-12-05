@@ -806,7 +806,7 @@ function CompanyFacts({ company, onChanged }: { company: CompanyDetail; onChange
           {company.account_status !== "other" && (
             <FactRow label="Account">
               {company.account_status === "customer" ? (
-                <span className="flex items-center gap-1 text-primary" title={company.synced_at ? `Synced ${relativeTime(company.synced_at)}` : undefined}>
+                <span className="flex items-center gap-1 text-signal-text" title={company.synced_at ? `Synced ${relativeTime(company.synced_at)}` : undefined}>
                   <BadgeCheck className="size-3.5" /> Customer
                 </span>
               ) : (
@@ -863,7 +863,7 @@ function CompanyFacts({ company, onChanged }: { company: CompanyDetail; onChange
 
       <RailSection id="company.people" icon={Users} title="People" count={company.contacts.length} defaultOpen>
         {company.contacts.length === 0 ? (
-          <p className="py-1 text-xs text-muted-foreground/70">No contacts linked to this company yet.</p>
+          <p className="py-1 text-xs text-muted-foreground">No contacts linked to this company yet.</p>
         ) : (
           <ul className="-mx-1.5 flex flex-col">
             {company.contacts.map((p) => (

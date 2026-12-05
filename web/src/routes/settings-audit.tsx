@@ -185,7 +185,7 @@ export function SettingsAuditPage() {
                             </div>
                           )}
                           <div className={cn("flex items-start gap-3 px-4 py-2.5", i > 0 && !showDay && "border-t")}>
-                            <span className="mt-0.5 w-9 shrink-0 text-right font-mono text-micro tabular-nums text-muted-foreground/70">
+                            <span className="mt-0.5 w-9 shrink-0 text-right font-mono text-micro tabular-nums text-muted-foreground">
                               #{e.seq}
                             </span>
                             <span
@@ -223,7 +223,7 @@ export function SettingsAuditPage() {
                                 <span>{relativeTime(e.createdAt)}</span>
                               </div>
                               {metaStr && (
-                                <div className="mt-0.5 truncate text-micro text-muted-foreground/80" title={metaStr}>
+                                <div className="mt-0.5 truncate text-micro text-muted-foreground" title={metaStr}>
                                   {metaStr}
                                 </div>
                               )}

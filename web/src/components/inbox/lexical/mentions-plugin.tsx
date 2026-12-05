@@ -123,7 +123,7 @@ export function MentionsPlugin({ members }: { members: MentionCandidate[] }) {
                     )}
                   >
                     <span
-                      className="grid size-6 shrink-0 place-items-center rounded-full bg-warning/15 text-micro font-semibold text-warning"
+                      className="grid size-6 shrink-0 place-items-center rounded-full bg-warning/5 text-micro font-semibold text-warning"
                       aria-hidden
                     >
                       {initials(option.name)}

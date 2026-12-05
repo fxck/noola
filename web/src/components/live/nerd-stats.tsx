@@ -124,7 +124,7 @@ export function NerdStats({
       )}
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 uppercase tracking-wide text-muted-foreground/80">
+        <span className="flex items-center gap-1.5 uppercase tracking-wide text-muted-foreground">
           <Terminal className="size-3" />
           {title}
         </span>
@@ -133,7 +133,7 @@ export function NerdStats({
             type="button"
             onClick={onDismiss}
             aria-label="Hide stats"
-            className="text-muted-foreground/60 hover:text-foreground"
+            className="text-muted-foreground hover:text-foreground"
           >
             <X className="size-3" />
           </button>

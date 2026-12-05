@@ -152,7 +152,7 @@ export function SettingsApiKeysPage() {
             {newSecret && (
               <div className="mb-5 space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-5">
                 <div className="flex items-start gap-2.5">
-                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-signal-text" />
                   <div className="min-w-0 space-y-1">
                     <p className="text-sm font-medium">Your new API key</p>
                     <p className="text-xs text-muted-foreground">
@@ -247,7 +247,7 @@ export function SettingsApiKeysPage() {
                         <h3 className="flex items-center gap-2 text-sm font-semibold">
                           Public API <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground">v1</span>
                         </h3>
-                        <a href={`${API_URL}/openapi.json`} target="_blank" rel="noreferrer" className="text-xs font-medium text-primary hover:underline">
+                        <a href={`${API_URL}/openapi.json`} target="_blank" rel="noreferrer" className="text-xs font-medium text-signal-text hover:underline">
                           OpenAPI spec →
                         </a>
                       </div>
@@ -280,7 +280,7 @@ await noola.submitCsat({ ticketId, rating: 5 });`}
                         <h3 className="flex items-center gap-2 text-sm font-semibold">
                           <Terminal className="size-4 text-muted-foreground" /> MCP server
                         </h3>
-                        <a href={`${API_URL}/mcp/tools`} target="_blank" rel="noreferrer" className="text-xs font-medium text-primary hover:underline">
+                        <a href={`${API_URL}/mcp/tools`} target="_blank" rel="noreferrer" className="text-xs font-medium text-signal-text hover:underline">
                           Tools manifest →
                         </a>
                       </div>
@@ -309,7 +309,7 @@ await noola.submitCsat({ ticketId, rating: 5 });`}
                         <h3 className="flex items-center gap-2 text-sm font-semibold">
                           <MessagesSquare className="size-4 text-muted-foreground" /> Messenger widget
                         </h3>
-                        <a href="/messenger.html" target="_blank" rel="noreferrer" className="text-xs font-medium text-primary hover:underline">
+                        <a href="/messenger.html" target="_blank" rel="noreferrer" className="text-xs font-medium text-signal-text hover:underline">
                           Live demo →
                         </a>
                       </div>

@@ -123,9 +123,9 @@ function WeeklyChart({ data }: { data: ContainmentReport["byWeek"] }) {
           );
         })}
       </div>
-      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground/60">
+      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground">
         <span>{data[0]?.week.slice(5)}</span>
-        <span className="text-primary">this week</span>
+        <span className="text-signal-text">this week</span>
       </div>
     </div>
   );

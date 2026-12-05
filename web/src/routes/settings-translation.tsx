@@ -107,7 +107,7 @@ export function SettingsTranslationPage() {
                       onClick={() => void save({ ...settings, teamLocales: toggleLocale(settings.teamLocales, l.value) })}
                       className={cn(
                         "rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
-                        on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                        on ? "border-primary bg-primary/5 text-signal-text" : "border-border text-muted-foreground hover:text-foreground",
                       )}
                     >
                       {l.label}
@@ -142,7 +142,7 @@ export function SettingsTranslationPage() {
             </TranslationSwitch>
 
             <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
-              <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+              <Info className="mt-0.5 size-4 shrink-0 text-signal-text" />
               <p>
                 The Translation model from{" "}
                 <span className="font-medium text-foreground">AI &amp; Model</span> does the translating. On the

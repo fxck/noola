@@ -671,7 +671,7 @@ export function InboxPage() {
             <span className="text-xs tabular-nums text-muted-foreground">
               {searching ? "…" : list.length}
               {nerd && searchMode && !searching && searchMs != null && (
-                <span className="ml-1 font-mono text-micro text-muted-foreground/70">· {searchMs}ms</span>
+                <span className="ml-1 font-mono text-micro text-muted-foreground">· {searchMs}ms</span>
               )}
             </span>
             <span className="ml-auto flex items-center gap-1">

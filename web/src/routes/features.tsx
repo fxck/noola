@@ -151,7 +151,7 @@ export function FeaturesPage() {
                 <section key={g.status}>
                   <h2 className="flex items-center gap-2 px-4 pb-1.5 pt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     {STATUS_META[g.status].label}
-                    <span className="font-mono font-medium tabular-nums text-muted-foreground/70">{g.items.length}</span>
+                    <span className="font-mono font-medium tabular-nums text-muted-foreground">{g.items.length}</span>
                   </h2>
                   <ul className="divide-y divide-border/50">
                     {g.items.map((r) => (
@@ -208,7 +208,7 @@ function FeatureCard({ request, expanded, onToggle, onStatus, onRemove }: {
         <button onClick={onToggle} className="min-w-0 flex-1 text-left" aria-expanded={expanded} aria-label={expanded ? "Collapse" : "Expand"}>
           <span className="text-sm font-medium">{request.title}</span>
           {request.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{request.description}</p>}
-          <div className="mt-1 text-xs tabular-nums text-muted-foreground/70">Updated {relativeTime(request.updated_at)}</div>
+          <div className="mt-1 text-xs tabular-nums text-muted-foreground">Updated {relativeTime(request.updated_at)}</div>
         </button>
         <button onClick={onToggle} className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground" aria-label={expanded ? "Collapse" : "Expand"}>
           {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
@@ -225,7 +225,7 @@ function FeatureCard({ request, expanded, onToggle, onStatus, onRemove }: {
                 key={s}
                 onClick={() => onStatus(s)}
                 className={cn("rounded-md border px-2 py-0.5 text-xs font-medium transition-colors",
-                  request.status === s ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted")}
+                  request.status === s ? "border-primary bg-primary/5 text-signal-text" : "text-muted-foreground hover:bg-muted")}
               >
                 {STATUS_META[s].label}
               </button>

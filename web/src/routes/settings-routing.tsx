@@ -431,7 +431,7 @@ function RuleEditor({
                 }
                 className={cn(
                   "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                  draft.target === t ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                  draft.target === t ? "border-primary bg-primary/5 text-signal-text" : "border-border text-muted-foreground hover:text-foreground",
                   disabled && "cursor-not-allowed opacity-50 hover:text-muted-foreground",
                 )}
               >
@@ -475,7 +475,7 @@ function RuleEditor({
               onClick={() => set({ strategy: s, assigneeIds: s === "specific" ? draft.assigneeIds.slice(0, 1) : draft.assigneeIds })}
               className={cn(
                 "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                draft.strategy === s ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                draft.strategy === s ? "border-primary bg-primary/5 text-signal-text" : "border-border text-muted-foreground hover:text-foreground",
               )}
             >
               {STRATEGY_LABEL[s]}
@@ -539,7 +539,7 @@ function RuleEditor({
                   onClick={() => toggleAssignee(u.id)}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-                    on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                    on ? "border-primary bg-primary/5 text-signal-text" : "border-border text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {on && <Check className="size-3" />} {u.name}

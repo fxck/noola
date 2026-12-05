@@ -245,7 +245,7 @@ export function MultiSelect({
           {TriggerIcon && <TriggerIcon className="size-3.5 text-muted-foreground" />}
           {label}
           {values.length > 0 && (
-            <span className="ml-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-micro tabular-nums text-primary">
+            <span className="ml-0.5 rounded bg-primary/5 px-1.5 py-0.5 text-micro tabular-nums text-signal-text">
               {values.length}
             </span>
           )}

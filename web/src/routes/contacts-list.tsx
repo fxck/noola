@@ -155,12 +155,12 @@ const COLUMNS: ColumnDef<Contact>[] = [
         </Link>
         {/* account sync status — a quiet icon, not a chip (§4): verified customer / former customer */}
         {row.original.account_status === "customer" && (
-          <span title="Customer — synced from your system" className="shrink-0 text-primary">
+          <span title="Customer — synced from your system" className="shrink-0 text-signal-text">
             <BadgeCheck className="size-3.5" aria-label="Customer" />
           </span>
         )}
         {row.original.account_status === "former" && (
-          <span title="Former customer — removed in your system" className="shrink-0 text-muted-foreground/60">
+          <span title="Former customer — removed in your system" className="shrink-0 text-muted-foreground">
             <UserX className="size-3.5" aria-label="Former customer" />
           </span>
         )}
@@ -168,7 +168,7 @@ const COLUMNS: ColumnDef<Contact>[] = [
         {row.original.unsubscribed_at && (
           <span
             title={`Unsubscribed from marketing ${relativeTime(row.original.unsubscribed_at)}.`}
-            className="shrink-0 text-muted-foreground/60"
+            className="shrink-0 text-muted-foreground"
           >
             <MailX className="size-3.5" aria-label="Unsubscribed from marketing" />
           </span>
@@ -809,7 +809,7 @@ export function ContactsPage() {
                         type="button"
                         onClick={() => void removeSegment(s)}
                         aria-label={`Delete segment ${s.name}`}
-                        className="mr-1 rounded p-1 text-muted-foreground/50 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                        className="mr-1 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
                       >
                         <Trash2 className="size-3.5" />
                       </button>

@@ -108,7 +108,7 @@ function Option({
           <span className="block truncate">{label}</span>
           {sub && <span className="block truncate text-xs capitalize text-muted-foreground">{sub}</span>}
         </span>
-        {selected && <Check className="size-4 shrink-0 text-primary" />}
+        {selected && <Check className="size-4 shrink-0 text-signal-text" />}
       </button>
     </li>
   );

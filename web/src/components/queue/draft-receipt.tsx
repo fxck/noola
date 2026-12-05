@@ -31,7 +31,7 @@ export function DraftReceipt({ meta, className }: { meta: MessageMeta | null; cl
     chips.push(
       <span key="tok" title="tokens in → out (est.)">
         {compactNum(tokensIn ?? 0)}
-        <span className="text-muted-foreground/50">→</span>
+        <span className="text-muted-foreground">→</span>
         {compactNum(tokensOut ?? 0)} tok
       </span>,
     );
@@ -64,7 +64,7 @@ export function DraftReceipt({ meta, className }: { meta: MessageMeta | null; cl
       )}
       title="AI draft — an estimated receipt for the model's work"
     >
-      <Sparkles className="size-2.5 shrink-0 text-primary/60" aria-hidden />
+      <Sparkles className="size-2.5 shrink-0 text-signal-text/60" aria-hidden />
       {chips.length > 0 ? (
         chips.map((c, i) => (
           <Fragment key={i}>
@@ -77,9 +77,9 @@ export function DraftReceipt({ meta, className }: { meta: MessageMeta | null; cl
           </Fragment>
         ))
       ) : (
-        <span className="text-muted-foreground/70">draft</span>
+        <span className="text-muted-foreground">draft</span>
       )}
-      <span className="text-muted-foreground/40">· est.</span>
+      <span className="text-muted-foreground">· est.</span>
     </div>
   );
 }
@@ -92,8 +92,8 @@ export function ReasonChip({ reason }: { reason: string }) {
       className={cn(
         "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium leading-none",
         weak
-          ? "border-warning/25 bg-warning/10 text-warning"
-          : "border-primary/25 bg-primary/10 text-primary",
+          ? "border-warning/25 bg-warning/5 text-warning"
+          : "border-primary/25 bg-primary/5 text-signal-text",
       )}
       title={
         weak

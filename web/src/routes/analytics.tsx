@@ -139,9 +139,9 @@ function VolumeChart({ data }: { data: { day: string; count: number }[] }) {
           })}
         </div>
       </div>
-      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground/60">
+      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground">
         <span>{days[0]?.day.slice(5)}</span>
-        <span className="text-primary">today</span>
+        <span className="text-signal-text">today</span>
       </div>
     </div>
   );
@@ -213,7 +213,7 @@ function OverviewView() {
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
                 <KpiCard icon={Inbox} label="Total" value={String(data.totals.total)} sub={`${data.totals.open} open`} drill={{ status: "all" }} />
                 <KpiCard icon={CheckCircle2} label="Closed" value={String(data.totals.closed)} accent="var(--success)" drill={{ status: "closed" }} />
-                <KpiCard icon={Bot} label="AI deflection" value={`${data.deflection.rate}%`} sub={`${data.deflection.aiMessages} AI replies`} accent="var(--primary)" />
+                <KpiCard icon={Bot} label="AI deflection" value={`${data.deflection.rate}%`} sub={`${data.deflection.aiMessages} AI replies`} accent="var(--signal-text)" />
                 <KpiCard icon={Clock} label="Avg first response" value={fmtHours(data.responseTime?.avgHours ?? null)} sub={data.responseTime?.medianHours != null ? `median ${fmtHours(data.responseTime.medianHours)}` : undefined} />
                 <KpiCard icon={Clock} label="Avg resolution" value={fmtHours(data.resolution.avgHours)} sub={data.resolution.medianHours != null ? `median ${fmtHours(data.resolution.medianHours)}` : undefined} />
               </div>
@@ -494,7 +494,7 @@ function WorkloadView() {
                 {data.byTeam.length === 0 ? (
                   <p className="py-4 text-center text-xs text-muted-foreground">
                     No teams yet — group human agents into teams in{" "}
-                    <Link to="/settings/teams" className="font-medium text-primary underline-offset-4 hover:underline">
+                    <Link to="/settings/teams" className="font-medium text-signal-text underline-offset-4 hover:underline">
                       Settings → Teams
                     </Link>.
                   </p>
@@ -636,7 +636,7 @@ function SlaWeeklyChart({ data }: { data: SlaReport["byWeek"] }) {
           })}
         </div>
       </div>
-      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground/60">
+      <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground">
         <span>{data[0]?.week.slice(5)}</span>
         <span>{data[data.length - 1]?.week.slice(5)}</span>
       </div>
@@ -687,7 +687,7 @@ function SlaView() {
         <h2 className="text-sm font-semibold tracking-tight">SLA</h2>
         <span className="hidden text-xs text-muted-foreground sm:inline">first-response & resolution targets · business-hours aware</span>
         <div className="ml-auto flex items-center gap-2">
-          <Link to="/tickets" search={{ sort: "sla" }} className="text-xs font-medium text-primary underline-offset-4 hover:underline">
+          <Link to="/tickets" search={{ sort: "sla" }} className="text-xs font-medium text-signal-text underline-offset-4 hover:underline">
             View tickets by SLA urgency
           </Link>
           <Button
@@ -732,7 +732,7 @@ function SlaView() {
               description={
                 <>
                   Turn it on in{" "}
-                  <Link to="/settings/sla" className="font-medium text-primary underline-offset-4 hover:underline">
+                  <Link to="/settings/sla" className="font-medium text-signal-text underline-offset-4 hover:underline">
                     Settings → SLA
                   </Link>{" "}
                   to set first-response and resolution targets — attainment reporting starts here once targets are being decided.

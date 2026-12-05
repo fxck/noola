@@ -228,7 +228,7 @@ export function FilterBuilder({
                     type="button"
                     onClick={() => commitEventName(gi)}
                     disabled={!(eventName ?? "").trim()}
-                    className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
+                    className="text-xs font-medium text-signal-text hover:underline disabled:opacity-50"
                   >
                     Add
                   </button>
@@ -318,7 +318,7 @@ function ConditionEditor({
         );
       })}
       <div className="border-t px-2 py-1.5 text-right">
-        <button type="button" onClick={onDone} className="text-xs font-medium text-primary hover:underline">
+        <button type="button" onClick={onDone} className="text-xs font-medium text-signal-text hover:underline">
           Done
         </button>
       </div>

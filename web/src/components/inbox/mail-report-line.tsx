@@ -51,8 +51,8 @@ export function MailReportLine({ report }: { report: MailReport }) {
       <Icon className={cn("mt-px size-3 shrink-0", tone || "text-muted-foreground/70")} aria-hidden />
       <span className="min-w-0 break-words">
         <span className={tone}>{text}</span>
-        {reporter && <span className="text-muted-foreground/70">{reporter}</span>}
-        <span className="text-muted-foreground/70" title={new Date(report.created_at).toLocaleString()}>
+        {reporter && <span className="text-muted-foreground/80">{reporter}</span>}
+        <span className="text-muted-foreground/80" title={new Date(report.created_at).toLocaleString()}>
           {" "}· {relativeTime(report.created_at)}
         </span>
       </span>

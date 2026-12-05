@@ -143,7 +143,7 @@ export function CollectionDialog({
               htmlFor="collection-description"
               className="text-xs font-medium text-muted-foreground"
             >
-              Description <span className="text-muted-foreground/60">(optional)</span>
+              Description <span className="text-muted-foreground">(optional)</span>
             </label>
             <Input
               id="collection-description"

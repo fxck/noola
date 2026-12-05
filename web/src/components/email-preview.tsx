@@ -55,7 +55,7 @@ export function EmailPreview({
       <div className="flex h-12 shrink-0 items-center gap-2 px-4">
         <span className="text-xs font-medium text-muted-foreground">Preview</span>
         {refreshing && (
-          <Loader2 className="size-3 animate-spin text-muted-foreground/60 motion-reduce:animate-none" />
+          <Loader2 className="size-3 animate-spin text-muted-foreground motion-reduce:animate-none" />
         )}
         {failed && html != null && (
           <span className="text-xs text-muted-foreground">Couldn't refresh the preview.</span>

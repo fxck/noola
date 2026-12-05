@@ -78,7 +78,7 @@ export function SettingsRail({ active }: { active: SettingsSection }) {
           aria-current="page"
           className="mt-1 flex items-center gap-2 rounded-md bg-muted px-2.5 py-1.5 text-small font-medium text-foreground"
         >
-          <LayoutGrid className="size-4 text-primary" /> Overview
+          <LayoutGrid className="size-4 text-signal-text" /> Overview
         </span>
       ) : (
         <Link
@@ -90,7 +90,7 @@ export function SettingsRail({ active }: { active: SettingsSection }) {
       )}
       {SETTINGS_GROUPS.map((g) => (
         <div key={g.label} className="pt-3 first:pt-1">
-          <p className="px-2 pb-1 text-micro font-semibold uppercase tracking-wider text-muted-foreground/70">
+          <p className="px-2 pb-1 text-micro font-semibold uppercase tracking-wider text-muted-foreground">
             {g.label}
           </p>
           {g.items.map(({ key, to, label, Icon }) =>
@@ -100,7 +100,7 @@ export function SettingsRail({ active }: { active: SettingsSection }) {
                 aria-current="page"
                 className="flex items-center gap-2 rounded-md bg-muted px-2.5 py-1.5 text-small font-medium text-foreground"
               >
-                <Icon className="size-4 text-primary" /> {label}
+                <Icon className="size-4 text-signal-text" /> {label}
               </span>
             ) : (
               <Link

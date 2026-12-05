@@ -44,14 +44,14 @@ export function ChannelIcon({ channel, className }: { channel: string; className
   if (channel === "discord") {
     return (
       <span title={label} aria-label={label} className="inline-flex shrink-0">
-        <DiscordGlyph className={cn("size-3.5 text-muted-foreground/70", className)} />
+        <DiscordGlyph className={cn("size-3.5 text-muted-foreground", className)} />
       </span>
     );
   }
   const Icon = CHANNEL_ICONS[channel] ?? MessageSquare;
   return (
     <span title={label} aria-label={label} className="inline-flex shrink-0">
-      <Icon className={cn("size-3.5 text-muted-foreground/70", className)} />
+      <Icon className={cn("size-3.5 text-muted-foreground", className)} />
     </span>
   );
 }
