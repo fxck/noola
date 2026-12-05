@@ -129,6 +129,17 @@ async function main() {
   check("teamId filter narrows volume to the lane", teamRep.series[0].total === 1);
   const agentRep = await runReport(A, { metrics: ["closed"], agentId: ALES, from: new Date(Date.now() - 7 * 86_400_000).toISOString() });
   check("agentId filter narrows closed", (agentRep.series[0].total ?? 0) >= 2);
+  // CSAT and deflection group by a unit parameter that comes after the filter values.
+  for (const filter of [{ teamId: team.id }, { agentId: ALES }]) {
+    const which = Object.keys(filter)[0];
+    try {
+      const r = await runReport(A, { metrics: ["csat_avg", "deflection_rate"], groupBy: "week", from: weekAgo, ...filter });
+      const agentCsat = r.series.find((x) => x.metric === "csat_avg")?.total;
+      check(`${which} filter works with csat and deflection`, r.series.length === 2 && (which === "teamId" || agentCsat === 4));
+    } catch (e) {
+      check(`${which} filter works with csat and deflection (${(e as Error).message})`, false);
+    }
+  }
 
   let badRange = false;
   try { await runReport(A, { metrics: ["volume"], from: "2026-01-02", to: "2026-01-01" }); } catch { badRange = true; }
