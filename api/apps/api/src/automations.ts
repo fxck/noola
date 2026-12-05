@@ -555,12 +555,13 @@ async function runAction(
           // NPS has no Slack button flow — append the text NPS line when requested.
           if (wantNps) {
             const { ingestInbound } = await import("./ingest.js");
-            await ingestInbound({ tenantId, ticketId: ctx.ticketId, body: surveyBody(false, true), authorType: "agent", origin: "automation" });
+            await ingestInbound({ tenantId, ticketId: ctx.ticketId, body: surveyBody(false, true), authorType: "agent", origin: "automation", meta: { survey: true } });
           }
           return { type: action.type, ok: true, detail: `delivered Slack CSAT prompt${wantNps ? " + nps" : ""}` };
         }
         const { ingestInbound } = await import("./ingest.js");
-        await ingestInbound({ tenantId, ticketId: ctx.ticketId, body: surveyBody(wantCsat, wantNps), authorType: "agent", origin: "automation" });
+        // meta.survey tells the quality scoring and analytics that the survey is not a reply.
+        await ingestInbound({ tenantId, ticketId: ctx.ticketId, body: surveyBody(wantCsat, wantNps), authorType: "agent", origin: "automation", meta: { survey: true } });
         return { type: action.type, ok: true, detail: `delivered ${kind} survey` };
       }
       case "stop": {

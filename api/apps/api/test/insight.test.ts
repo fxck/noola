@@ -1,4 +1,5 @@
-import { appPool, relayPool } from "@repo/db";
+import { appPool, relayPool, withTenant } from "@repo/db";
+import { handleMessageDelete } from "../src/discord.js";
 import { ingestInbound } from "../src/ingest.js";
 import { ruleTopic, assignTicketTopic, listTopics } from "../src/topics.js";
 import { ruleScore, scoreTicket, listScores, qaSummary } from "../src/qa.js";
@@ -7,6 +8,8 @@ import { DEFAULT_HANDOFF_RULES } from "../src/ai-outcome.js";
 import { createSegment, deleteSegment } from "../src/segments.js";
 import { createBroadcast, getBroadcast } from "../src/broadcasts.js";
 import { createContact } from "../src/contacts.js";
+import { bulkTickets, setTicketSpam, setTicketStatus } from "../src/tickets.js";
+import { getOverview } from "../src/analytics.js";
 
 // Wave-3 insight gate: deterministic topic + QA scorers (pure), then DB-backed topic assignment,
 // QA scoring + review list, persona upsert/render, and broadcast-from-saved-segment. FORCE_RULE_MODEL
@@ -60,6 +63,8 @@ async function main() {
   // ---- DB: QA scoring + review list ----
   const t2 = await ingestInbound({ tenantId: A, authorType: "customer", subject: `${MARK} qa`, body: "how do I export my data?" });
   await ingestInbound({ tenantId: A, authorType: "agent", ticketId: t2.ticketId, body: "You can export from Settings → Data. " + "x".repeat(200) });
+  check("scoreTicket skips an open ticket", (await scoreTicket(A, t2.ticketId)) === null);
+  await setTicketStatus(A, t2.ticketId, "closed");
   const score = await scoreTicket(A, t2.ticketId);
   check("scoreTicket returns a score row", !!score && score.overall >= 0 && score.overall <= 100);
   check("scoreTicket persists band", !!score && ["excellent", "good", "fair", "poor"].includes(score.band));
@@ -78,6 +83,58 @@ async function main() {
   check("qaSummary counts at least one scored", summary.scored >= 1);
   check("qaSummary follows the assignee filter", (await qaSummary(A, nobody)).scored === 0);
   check("scoreTicket on unknown ticket → null", (await scoreTicket(A, "00000000-0000-0000-0000-000000000000")) === null);
+
+  // ---- DB: spam and conversations without a reply are never scored ----
+  const hasScore = (id: string) =>
+    withTenant(A, async (c) => ((await c.query("SELECT 1 FROM conversation_scores WHERE ticket_id = $1", [id])).rowCount ?? 0) > 0);
+  const closedNoReplyBefore = (await getOverview(A)).totals.closedWithoutReply;
+  const unanswered = await ingestInbound({ tenantId: A, authorType: "customer", subject: `${MARK} unanswered`, body: "is anyone there?" });
+  await setTicketStatus(A, unanswered.ticketId, "closed");
+  check("scoreTicket skips a conversation without a reply", (await scoreTicket(A, unanswered.ticketId)) === null && !(await hasScore(unanswered.ticketId)));
+  check("overview counts a closed conversation without a reply", (await getOverview(A)).totals.closedWithoutReply === closedNoReplyBefore + 1);
+  // A conversation answered only by the satisfaction survey has no reply.
+  const surveyOnly = await ingestInbound({ tenantId: A, authorType: "customer", subject: `${MARK} survey only`, body: "never mind" });
+  await ingestInbound({ tenantId: A, authorType: "agent", ticketId: surveyOnly.ticketId, body: "How did we do?", meta: { survey: true } });
+  await setTicketStatus(A, surveyOnly.ticketId, "closed");
+  check("scoreTicket skips a conversation answered only by the survey", (await scoreTicket(A, surveyOnly.ticketId)) === null);
+  check("overview counts it as closed without a reply", (await getOverview(A)).totals.closedWithoutReply === closedNoReplyBefore + 2);
+  // A conversation that the team started and the customer never answered is not counted.
+  const outbound = await ingestInbound({ tenantId: A, authorType: "agent", subject: `${MARK} outbound`, body: "Your server is down, we're on it." });
+  await setTicketStatus(A, outbound.ticketId, "closed");
+  check("overview leaves out a closed conversation that only the team wrote in", (await getOverview(A)).totals.closedWithoutReply === closedNoReplyBefore + 2);
+  // A Discord thread whose author deleted their messages has no customer message left.
+  const withdrawn = await ingestInbound({ tenantId: A, authorType: "customer", subject: `${MARK} withdrawn`, body: "oops, wrong place" });
+  await ingestInbound({ tenantId: A, authorType: "agent", ticketId: withdrawn.ticketId, body: "No problem!" });
+  await withTenant(A, (c) => c.query("UPDATE messages SET deleted_at = now() WHERE ticket_id = $1 AND author_type = 'customer'", [withdrawn.ticketId]));
+  await setTicketStatus(A, withdrawn.ticketId, "closed");
+  check("scoreTicket skips a conversation whose customer messages were deleted", (await scoreTicket(A, withdrawn.ticketId)) === null);
+  check("overview leaves out a conversation whose customer messages were deleted", (await getOverview(A)).totals.closedWithoutReply === closedNoReplyBefore + 2);
+  // Bulk close scores in the background, like a single close.
+  const bulk = await ingestInbound({ tenantId: A, authorType: "customer", subject: `${MARK} bulk`, body: "how do I add a domain?" });
+  await ingestInbound({ tenantId: A, authorType: "agent", ticketId: bulk.ticketId, body: "Open the service, then Public access." });
+  await bulkTickets(A, [bulk.ticketId], "close", null);
+  let bulkScored = false;
+  for (let i = 0; i < 20 && !bulkScored; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    bulkScored = await hasScore(bulk.ticketId);
+  }
+  check("bulk close scores the closed conversation", bulkScored);
+  // Deleting the only reply in Discord removes the score, because the conversation no longer has a reply.
+  const guildId = `${MARK}-${RUN}`;
+  await relayPool.query("INSERT INTO discord_links (guild_id, tenant_id) VALUES ($1, $2)", [guildId, A]);
+  try {
+    await withTenant(A, (c) => c.query("UPDATE messages SET idempotency_key = $2 WHERE ticket_id = $1 AND author_type = 'agent'", [bulk.ticketId, `discord:${guildId}`]));
+    await handleMessageDelete({ guildId, messageId: guildId });
+    check("deleting the only reply removes the score", !(await hasScore(bulk.ticketId)));
+  } finally {
+    await relayPool.query("DELETE FROM discord_links WHERE guild_id = $1", [guildId]);
+  }
+  await setTicketSpam(A, t2.ticketId, true);
+  check("marking as spam removes the score", !(await hasScore(t2.ticketId)));
+  check("scoreTicket skips spam", (await scoreTicket(A, t2.ticketId)) === null && !(await hasScore(t2.ticketId)));
+  await setTicketSpam(A, t2.ticketId, false);
+  check("a restored conversation can be scored again", (await scoreTicket(A, t2.ticketId)) !== null);
+  await withTenant(A, (c) => c.query("DELETE FROM tickets WHERE id = ANY($1)", [[unanswered.ticketId, surveyOnly.ticketId, outbound.ticketId, withdrawn.ticketId, bulk.ticketId]]));
 
   // ---- DB: persona upsert + isolation ----
   const before = await getPersona(A);

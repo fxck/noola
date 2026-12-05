@@ -11,7 +11,8 @@ export interface NpsSummary {
 }
 
 export interface AnalyticsOverview {
-  totals: { total: number; open: number; closed: number };
+  /** closedWithoutReply: closed conversations where the customer wrote and got no reply, without spam, merged duplicates and community threads. */
+  totals: { total: number; open: number; closed: number; closedWithoutReply: number };
   byPriority: { priority: string; count: number }[];
   bySentiment: { positive: number; neutral: number; negative: number };
   byChannel: { channel: string; count: number }[];

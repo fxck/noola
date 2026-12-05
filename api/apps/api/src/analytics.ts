@@ -2,6 +2,7 @@ import { withTenant } from "@repo/db";
 import { csatSummary, type CsatSummary } from "./csat.js";
 import { npsSummary, type NpsSummary } from "./nps.js";
 import { localeName } from "./locale.js";
+import { HAS_REPLY_SQL } from "./qa.js";
 import { getSlaPolicy, computeSla, type SlaTicketInput } from "./sla.js";
 import { SLA_PAUSES_SQL } from "./sla-sql.js";
 
@@ -10,7 +11,8 @@ import { SLA_PAUSES_SQL } from "./sla-sql.js";
 // reads the whole overview at once. Numbers reflect the shared dev/stage tenant in non-prod.
 
 export interface AnalyticsOverview {
-  totals: { total: number; open: number; closed: number };
+  /** closedWithoutReply: closed conversations where the customer wrote and got no reply, without merged duplicates and community threads. */
+  totals: { total: number; open: number; closed: number; closedWithoutReply: number };
   byPriority: { priority: string; count: number }[];
   bySentiment: { positive: number; neutral: number; negative: number };
   byChannel: { channel: string; count: number }[];
@@ -116,9 +118,12 @@ export async function getOverview(tenantId: string): Promise<AnalyticsOverview> 
   return withTenant(tenantId, async (c) => {
     const totalsR = await c.query(
       `SELECT count(*)::int AS total,
-              count(*) FILTER (WHERE status = 'open')::int AS open,
-              count(*) FILTER (WHERE status = 'closed')::int AS closed
-         FROM tickets WHERE spam_at IS NULL`,
+              count(*) FILTER (WHERE t.status = 'open')::int AS open,
+              count(*) FILTER (WHERE t.status = 'closed')::int AS closed,
+              count(*) FILTER (WHERE t.status = 'closed' AND t.merged_into IS NULL AND t.support_mode <> 'community'
+                                 AND EXISTS (SELECT 1 FROM messages f WHERE f.tenant_id = t.tenant_id AND f.ticket_id = t.id AND f.author_type = 'customer' AND f.deleted_at IS NULL)
+                                 AND NOT ${HAS_REPLY_SQL})::int AS closed_without_reply
+         FROM tickets t WHERE t.spam_at IS NULL`,
     );
     const byPriorityR = await c.query(
       `SELECT priority, count(*)::int AS count FROM tickets WHERE spam_at IS NULL GROUP BY priority`,
@@ -208,7 +213,7 @@ export async function getOverview(tenantId: string): Promise<AnalyticsOverview> 
     const nps = await npsSummary(tenantId);
 
     return {
-      totals: { total: num(t.total), open: num(t.open), closed: num(t.closed) },
+      totals: { total: num(t.total), open: num(t.open), closed: num(t.closed), closedWithoutReply: num(t.closed_without_reply) },
       byPriority: byPriorityR.rows.map((x) => ({ priority: x.priority as string, count: num(x.count) })),
       bySentiment: {
         positive: num((bySentimentR.rows[0] as Record<string, unknown>).positive),
