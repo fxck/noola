@@ -145,7 +145,7 @@ export function NavRailContent({
       onClick={onToggleCollapse}
       aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground/70 transition-colors hover:bg-card/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-card/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
     </button>
@@ -191,7 +191,7 @@ export function NavRailContent({
           {!collapsed && (
             <>
               <span className="flex-1 text-left">Search</span>
-              <kbd className="rounded border bg-card px-1 font-sans text-micro font-medium leading-4 text-muted-foreground">
+              <kbd className="rounded border bg-card px-1 font-sans text-micro font-medium leading-4 text-muted-foreground/80">
                 {shortcut("K")}
               </kbd>
             </>
@@ -203,7 +203,7 @@ export function NavRailContent({
         {NAV_GROUPS.map((group) => (
           <div key={group.heading} className="space-y-0.5">
             {!collapsed && (
-              <p className="px-2.5 pb-1 text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
+              <p className="px-2.5 pb-1 text-micro font-medium uppercase tracking-wide text-muted-foreground">
                 {group.heading}
               </p>
             )}

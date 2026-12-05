@@ -93,7 +93,7 @@ function highlightTags(text: string): ReactNode[] {
       );
     } else if (SELF_CLOSING.test(m[0])) {
       out.push(
-        <span key={at} className="rounded bg-primary/15 px-0.5 font-semibold text-primary">
+        <span key={at} className="rounded bg-primary/5 px-0.5 font-semibold text-signal-text">
           {m[0]}
         </span>,
       );
@@ -110,7 +110,7 @@ function highlightTags(text: string): ReactNode[] {
   return out;
 }
 
-const SOURCE_LINK = "min-w-0 flex-1 truncate text-primary underline-offset-2 hover:underline";
+const SOURCE_LINK = "min-w-0 flex-1 truncate text-signal-text underline-offset-2 hover:underline";
 
 // Each source opens what it was: the article, the resolved ticket, the docs page, or the uploaded document.
 function SourceTitle({ s }: { s: TraceSource }) {
@@ -459,7 +459,7 @@ function GapReviewBody({ t }: { t: TraceDetail }) {
                   {q.page && (
                     <ReviewLine label="Page">
                       {isWebUrl(q.page) ? (
-                        <a href={q.page} target="_blank" rel="noreferrer" className="break-all text-primary underline-offset-2 hover:underline">
+                        <a href={q.page} target="_blank" rel="noreferrer" className="break-all text-signal-text underline-offset-2 hover:underline">
                           {q.page}
                         </a>
                       ) : (
@@ -469,7 +469,7 @@ function GapReviewBody({ t }: { t: TraceDetail }) {
                   )}
                   {q.article && (
                     <ReviewLine label="Article">
-                      <Link to="/kb/$articleId" params={{ articleId: q.article }} className="text-primary underline-offset-2 hover:underline">
+                      <Link to="/kb/$articleId" params={{ articleId: q.article }} className="text-signal-text underline-offset-2 hover:underline">
                         Open the article
                       </Link>
                     </ReviewLine>

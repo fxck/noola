@@ -1,3 +1,4 @@
+import { keepMailReport } from "../src/automated-email.js";
 import pg from "pg";
 import { relayPool, withTenant } from "@repo/db";
 import {
@@ -266,6 +267,16 @@ async function main() {
   check("what the customer got is attached", filesOf(outbound).some((f) => f.name === "sent-de.txt" && f.data.toString("utf8") === "MIRTEST Wir haben es entsperrt"));
   const failed = post("MIRTEST Noch eine Frage");
   check("a failed translation is posted as written and says so", String(failed?.args[1]).includes("_(in German, the translation failed)_") && filesOf(failed).length === 0, failed?.args[1]);
+
+  // A failed delivery report about the conversation is posted as one line, and a delivery confirmation is not posted.
+  calls.length = 0;
+  const reportEmail = (id: string) => ({ messageId: `mirtest-report-${id}-${Date.now()}@mx.test`, from: "mailer-daemon@mx.test", to: "support@testco.noola.test", subject: "Report", body: "" });
+  await keepMailReport(A, t1, reportEmail("failed"), { kind: "failed", recipient: "mirtest-gone@example.test", reporter: "mx.test", detail: "550 mailbox full" });
+  await keepMailReport(A, t1, reportEmail("ok"), { kind: "delivered", recipient: "mirtest-ok@example.test", reporter: "mx.test", detail: null });
+  await drainDiscordRelay();
+  const reportPosts = calls.filter((c) => c.fn === "postToThread").map((c) => String(c.args[1]));
+  check("a failed delivery is posted to the thread", reportPosts.some((p) => p.includes("❌ **Delivery failed** to mirtest-gone@example.test") && p.includes("> 550 mailbox full")), reportPosts);
+  check("a delivery confirmation is not posted", !reportPosts.some((p) => p.includes("mirtest-ok@example.test")), reportPosts);
 
   // A long message (an e-mail) is relayed whole, and every piece of the split post stays quoted.
   calls.length = 0;

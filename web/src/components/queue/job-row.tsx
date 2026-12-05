@@ -37,9 +37,9 @@ const STATUS: Record<
 
 const TONE_PILL: Record<Tone, string> = {
   muted: "border-border bg-muted text-muted-foreground",
-  accent: "border-primary/30 bg-primary/10 text-primary",
+  accent: "border-primary/30 bg-primary/5 text-signal-text",
   success: "border-success/30 bg-success/10 text-success",
-  warning: "border-warning/30 bg-warning/10 text-warning",
+  warning: "border-warning/30 bg-warning/5 text-warning",
   danger: "border-destructive/30 bg-destructive/10 text-destructive",
 };
 
@@ -117,7 +117,7 @@ export function AutopilotChip({ activeCount }: { activeCount: number }) {
       to="/studio"
       search={{ view: "activity" }}
       title={`${activeCount} autopilot ${activeCount === 1 ? "job" : "jobs"} in flight`}
-      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium leading-none text-primary hover:bg-primary/15"
+      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/5 px-2 py-0.5 text-xs font-medium leading-none text-signal-text hover:bg-primary/10"
     >
       <Loader2 className="size-3 motion-safe:animate-spin" aria-hidden />
       Autopilot · {activeCount}
@@ -150,7 +150,7 @@ export function JobRow({ job, index = 0 }: { job: JobItem; index?: number }) {
           <Link
             to="/"
             search={{ ticket: job.ticket_id }}
-            className="inline-flex max-w-full items-center gap-1 text-sm font-medium text-foreground hover:text-primary hover:underline"
+            className="inline-flex max-w-full items-center gap-1 text-sm font-medium text-foreground hover:text-signal-text hover:underline"
           >
             <span className="truncate">{job.ticket_subject || "Untitled ticket"}</span>
             <ArrowUpRight className="size-3.5 shrink-0 opacity-60" />
@@ -210,7 +210,7 @@ export function AutopilotEmpty() {
       </div>
       <Link
         to="/settings/autoreply"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-signal-text hover:underline"
       >
         <Bot className="size-3.5" /> Settings → Autoreply
       </Link>

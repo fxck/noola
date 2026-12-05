@@ -849,7 +849,7 @@ function TemplateDesigner({
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <h3 className="text-micro font-semibold uppercase tracking-wider text-muted-foreground/70">
+      <h3 className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">
         {title}
       </h3>
       {children}

@@ -155,7 +155,7 @@ export function SettingsSlaPage() {
                               onClick={() => toggleDay(n)}
                               className={cn(
                                 "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                                on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                                on ? "border-primary bg-primary/5 text-signal-text" : "border-border text-muted-foreground hover:text-foreground",
                               )}
                             >
                               {label}

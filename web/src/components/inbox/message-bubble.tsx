@@ -61,7 +61,7 @@ function DeliveryBadge({
   let icon: ReactNode;
   let label: string;
   let title: string;
-  let tone = "text-muted-foreground/80";
+  let tone = "text-muted-foreground";
   if (status === "complained") {
     icon = <TriangleAlert className="size-3" />;
     label = "Marked spam";
@@ -180,7 +180,7 @@ export function NoteBubble({
           {note.author_name && (
             <span className="font-normal normal-case text-muted-foreground">· {note.author_name}</span>
           )}
-          <span className="font-normal normal-case text-muted-foreground">
+          <span className="font-normal normal-case text-muted-foreground/80">
             · {relativeTime(note.created_at)}
           </span>
           {note.edited_at && (
@@ -271,7 +271,7 @@ export function NoteBubble({
           <div className="mt-1.5 flex flex-wrap items-center gap-1 text-micro text-muted-foreground">
             <span>Looped in:</span>
             {note.mentioned_names.map((n) => (
-              <span key={n} className="rounded-full bg-warning/15 px-1.5 py-0.5 font-medium text-warning">
+              <span key={n} className="rounded-full bg-warning/5 px-1.5 py-0.5 font-medium text-warning">
                 @{n}
               </span>
             ))}
@@ -439,7 +439,7 @@ export function MessageBubble({
             channels (the omnichannel case is Noola's own thing worth marking) */}
         <div
           className={cn(
-            "flex items-center gap-1.5 px-1 text-micro text-muted-foreground/80",
+            "flex items-center gap-1.5 px-1 text-micro text-muted-foreground",
             isAgent && "flex-row-reverse",
           )}
         >
@@ -447,7 +447,7 @@ export function MessageBubble({
           {!isAgent && message.meta?.to && <span title="The address this e-mail was sent to">to {message.meta.to}</span>}
           {message.auto && (
             <span
-              className="inline-flex items-center gap-0.5 font-medium text-primary"
+              className="inline-flex items-center gap-0.5 font-medium text-signal-text"
               title="Sent automatically by the AI"
             >
               <Bot className="size-3" /> Auto
@@ -455,7 +455,7 @@ export function MessageBubble({
           )}
           {isCommunity && (
             <span
-              className="inline-flex items-center gap-0.5 font-medium text-primary"
+              className="inline-flex items-center gap-0.5 font-medium text-signal-text"
               title="Answered by a community responder in Discord"
             >
               Community
@@ -474,7 +474,7 @@ export function MessageBubble({
         </div>
         {tr && (
           <div className={cn("flex items-center gap-1.5 text-micro text-muted-foreground", isAgent && "flex-row-reverse")}>
-            <span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/5 px-1.5 py-0.5 font-medium text-primary">
+            <span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/5 px-1.5 py-0.5 font-medium text-signal-text">
               <Languages className="size-2.5" />
               {badge}
             </span>
@@ -503,7 +503,7 @@ export function MessageBubble({
           </div>
         )}
         {!isAgent && message.has_original && (
-          <div className="px-1 text-micro text-muted-foreground/80">
+          <div className="px-1 text-micro text-muted-foreground">
             <button
               type="button"
               onClick={() => setShowOriginalEmail(true)}
@@ -571,7 +571,7 @@ export function PendingReplyBubble({
         <div className="break-words rounded-2xl rounded-tr-md border border-dashed border-border bg-accent/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
           <ArticleBody markdown={reply.body} className={BUBBLE_MD} messageLinks />
         </div>
-        <div className="flex flex-row-reverse flex-wrap items-center gap-1.5 px-1 text-micro text-muted-foreground/80">
+        <div className="flex flex-row-reverse flex-wrap items-center gap-1.5 px-1 text-micro text-muted-foreground">
           <span className="inline-flex items-center gap-1 tabular-nums">
             <Clock className="size-3" />
             {sending ? "Sending…" : `Sending in ${countdownLabel(left)}`}
@@ -915,7 +915,7 @@ function AiReceipt({ message, align }: { message: Message; align: "start" | "end
     chips.push(
       <span key="tok" title="tokens in → out (est.)">
         {compactNum(tokensIn ?? 0)}
-        <span className="text-muted-foreground/75">→</span>
+        <span className="text-muted-foreground">→</span>
         {compactNum(tokensOut ?? 0)} tok
       </span>,
     );
@@ -942,7 +942,7 @@ function AiReceipt({ message, align }: { message: Message; align: "start" | "end
 
   const line = (
     <>
-      <Sparkles className="size-2.5 shrink-0 text-primary/60" aria-hidden />
+      <Sparkles className="size-2.5 shrink-0 text-signal-text/60" aria-hidden />
       {chips.length > 0 ? (
         chips.map((c, i) => (
           <Fragment key={i}>
@@ -957,7 +957,7 @@ function AiReceipt({ message, align }: { message: Message; align: "start" | "end
       ) : (
         <span className="text-muted-foreground">auto reply</span>
       )}
-      <span className="text-muted-foreground/40">· est.</span>
+      <span className="text-muted-foreground">· est.</span>
     </>
   );
 
@@ -1044,7 +1044,7 @@ function AiReceiptStats({
           <span className="flex min-w-0 items-center gap-2">
             <CopyId value={meta.traceId} className="min-w-0 text-muted-foreground" />
             {onViewTrace && (
-              <button type="button" onClick={onViewTrace} className="shrink-0 text-primary hover:underline">
+              <button type="button" onClick={onViewTrace} className="shrink-0 text-signal-text hover:underline">
                 View trace
               </button>
             )}

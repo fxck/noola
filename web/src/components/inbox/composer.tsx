@@ -503,7 +503,7 @@ export function Composer({
         {pending &&
           (editingPending === pending.id ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs">
-              <span className="flex items-center gap-1.5 text-primary">
+              <span className="flex items-center gap-1.5 text-signal-text">
                 <Sparkles className="size-3.5" /> Editing the suggested reply — press Send to deliver.
               </span>
               <Button variant="ghost" size="sm" onClick={cancelEditPending} disabled={queueBusy}>
@@ -513,7 +513,7 @@ export function Composer({
           ) : (
             <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-primary">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-signal-text">
                   <Sparkles className="size-3.5" /> Suggested reply
                 </span>
                 <ReasonChip reason={pending.reason} />
@@ -610,7 +610,7 @@ export function Composer({
                     type="button"
                     onClick={() => removeAttachment(a.id)}
                     aria-label={`Remove ${a.filename}`}
-                    className="shrink-0 text-muted-foreground/60 hover:text-destructive"
+                    className="shrink-0 text-muted-foreground hover:text-destructive"
                   >
                     <X className="size-3" />
                   </button>
@@ -636,7 +636,7 @@ export function Composer({
                 <button
                   type="button"
                   aria-label={`Remove ${addr}`}
-                  className="text-muted-foreground/60 hover:text-destructive"
+                  className="text-muted-foreground hover:text-destructive"
                   onClick={() => setCc((xs) => xs.filter((x) => x !== addr))}
                 >
                   <X className="size-3" />
@@ -728,7 +728,7 @@ export function Composer({
         )}
         {copilotNote && (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Sparkles className="size-3.5 text-primary" />
+            <Sparkles className="size-3.5 text-signal-text" />
             {copilotNote}
           </p>
         )}
@@ -796,7 +796,7 @@ export function Composer({
                             {c === replyChannels?.current && (
                               <span className="shrink-0 text-micro text-muted-foreground">default</span>
                             )}
-                            {active && <Check className="size-3.5 shrink-0 text-primary" />}
+                            {active && <Check className="size-3.5 shrink-0 text-signal-text" />}
                           </button>
                         );
                       })}
@@ -827,7 +827,7 @@ export function Composer({
                 title="Draft a reply from your knowledge base and sources"
                 className="text-muted-foreground hover:text-foreground"
               >
-                {suggesting ? <Spinner className="size-4" /> : <Sparkles className="text-primary" />}
+                {suggesting ? <Spinner className="size-4" /> : <Sparkles className="text-signal-text" />}
                 {suggesting ? "Drafting…" : "Draft with AI"}
               </Button>
             )}

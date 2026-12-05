@@ -184,6 +184,19 @@ async function main() {
     check("missing From → 202 empty-sender", r.status === 202 && r.reason === "empty-sender");
   }
 
+  // 5 - a delivery report's Content-Type folds report-type onto its next line, and the report is still recognised
+  {
+    const headers = "From: MAILER-DAEMON@mx.sgtest.example\r\nMessage-ID: <sgtest-dsn@mx.sgtest.example>\r\n" +
+      "Content-Type: multipart/report;\r\n\treport-type=delivery-status;\r\n\tboundary=\"b1\"\r\nSubject: SGTEST Delivered\r\n";
+    const r = await ingestSendgridInbound(
+      { headers, envelope: JSON.stringify({ to: ["support@inbound.zerops.io"] }), from: "MAILER-DAEMON@mx.sgtest.example", to: "support@inbound.zerops.io",
+        subject: "SGTEST Delivered", text: "Your message was successfully delivered to sgtest-x@example.test" },
+      [],
+      { tenantId: A, supportAddress: SUPPORT },
+    );
+    check("a delivery report with a folded Content-Type makes no ticket", r.status === 202 && !r.ingested, JSON.stringify(r));
+  }
+
   await clean();
   await superPool.end();
   if (failures) { console.error(`\nsendgrid-inbound: ${failures} FAILED`); process.exit(1); }

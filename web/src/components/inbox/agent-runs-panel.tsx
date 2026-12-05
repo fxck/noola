@@ -79,7 +79,7 @@ function RunRow({ run }: { run: AgentRun }) {
               );
             })}
           </ul>
-          <p className="text-micro text-muted-foreground/60">{run.model}</p>
+          <p className="text-micro text-muted-foreground">{run.model}</p>
         </div>
       )}
     </li>
@@ -116,7 +116,7 @@ export function AgentRunsSection({ ticketId }: { ticketId: string }) {
         <button
           type="button"
           onClick={() => setShowAll(true)}
-          className="pt-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+          className="pt-1 text-xs font-medium text-signal-text underline-offset-4 hover:underline"
         >
           Show all {runs.length}
         </button>

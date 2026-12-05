@@ -96,7 +96,7 @@ export function ActionFields({
         ) : (
           <p className="text-micro text-muted-foreground">
             Rotates across all human agents. Configure a specific pool in{" "}
-            <Link to="/settings/routing" className="font-medium text-primary underline-offset-4 hover:underline">
+            <Link to="/settings/routing" className="font-medium text-signal-text underline-offset-4 hover:underline">
               Settings → Routing
             </Link>
             .
@@ -402,7 +402,7 @@ export function ActionFields({
       {integrationOptions.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No connectors yet —{" "}
-          <Link to="/settings/integrations" className="font-medium text-primary underline-offset-4 hover:underline">
+          <Link to="/settings/integrations" className="font-medium text-signal-text underline-offset-4 hover:underline">
             add one in Integrations
           </Link>
           .

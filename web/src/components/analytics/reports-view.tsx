@@ -145,7 +145,7 @@ function MetricChart({ series, buckets }: { series: ReportSeries; buckets: strin
               })}
             </div>
           </div>
-          <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground/60">
+          <div className="mt-1.5 flex justify-between text-micro tabular-nums text-muted-foreground">
             <span>{buckets[0]?.slice(5)}</span>
             <span>{buckets[buckets.length - 1]?.slice(5)}</span>
           </div>
@@ -171,7 +171,7 @@ function TotalCard({ series, prev, compare }: { series: ReportSeries; prev: numb
           title="vs previous period"
         >
           {series.total != null && prev != null ? fmtDelta(series.total, prev, series.unit) : "—"}
-          <span className="text-muted-foreground/60"> vs prev</span>
+          <span className="text-muted-foreground"> vs prev</span>
         </div>
       )}
     </div>
@@ -204,7 +204,7 @@ function MetricPicker({ catalog, values, onChange }: {
           <LineChart className="size-3.5 text-muted-foreground" />
           Metrics
           {values.length > 0 && (
-            <span className="ml-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-micro tabular-nums text-primary">{values.length}</span>
+            <span className="ml-0.5 rounded bg-primary/5 px-1.5 py-0.5 text-micro tabular-nums text-signal-text">{values.length}</span>
           )}
           <ChevronDown className="size-3 text-muted-foreground/50" />
         </button>
@@ -216,7 +216,7 @@ function MetricPicker({ catalog, values, onChange }: {
           if (group.length === 0) return null;
           return (
             <div key={unit}>
-              <div className="px-2 pb-1 pt-2 text-micro font-semibold uppercase tracking-wider text-muted-foreground/70">{label}</div>
+              <div className="px-2 pb-1 pt-2 text-micro font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
               {group.map((m) => {
                 const on = values.includes(m.key);
                 const blocked = !on && atCap;
@@ -270,7 +270,7 @@ function SavedMenu({ saved, onLoad, onDelete }: {
         >
           <Bookmark className="size-3.5" />
           Saved
-          {saved.length > 0 && <span className="tabular-nums text-muted-foreground/70">{saved.length}</span>}
+          {saved.length > 0 && <span className="tabular-nums text-muted-foreground">{saved.length}</span>}
           <ChevronDown className="size-3 text-muted-foreground/50" />
         </button>
       }
@@ -295,7 +295,7 @@ function SavedMenu({ saved, onLoad, onDelete }: {
                 type="button"
                 aria-label={`Delete “${r.name}”`}
                 onClick={() => onDelete(r)}
-                className="mr-1 rounded p-1 text-muted-foreground/50 opacity-0 transition-opacity hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100"
+                className="mr-1 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100"
               >
                 <X className="size-3" />
               </button>
@@ -571,7 +571,7 @@ export function ReportsView() {
                 </div>
               )}
 
-              <p className="text-micro tabular-nums text-muted-foreground/60">
+              <p className="text-micro tabular-nums text-muted-foreground">
                 {result.from.slice(0, 10)} → {result.to.slice(0, 10)} · by {result.groupBy}
                 {compare && result.compare ? ` · compared with ${result.compare.from.slice(0, 10)} → ${result.compare.to.slice(0, 10)}` : ""}
               </p>

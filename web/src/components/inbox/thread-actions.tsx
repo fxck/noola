@@ -89,7 +89,7 @@ export function ThreadActions({
           <Button
             variant="ghost"
             size="icon"
-            className={cn(iconBtn, snoozed && "text-primary hover:text-primary")}
+            className={cn(iconBtn, snoozed && "text-signal-text hover:text-signal-text")}
             onClick={() => setSnoozeOpen((v) => !v)}
             title={snoozed ? "Snoozed — manage" : "Snooze"}
             aria-label="Snooze"

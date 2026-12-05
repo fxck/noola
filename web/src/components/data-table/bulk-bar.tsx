@@ -110,7 +110,7 @@ export function SelectAllBanner({
     return (
       <div className="flex items-center justify-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs">
         <span className="text-foreground">All <span className="font-semibold tabular-nums">{total.toLocaleString()}</span> {noun} matching the filter are selected.</span>
-        <button type="button" onClick={onClearAllMatching} className="font-medium text-primary hover:underline">
+        <button type="button" onClick={onClearAllMatching} className="font-medium text-signal-text hover:underline">
           Clear selection
         </button>
       </div>
@@ -120,7 +120,7 @@ export function SelectAllBanner({
   return (
     <div className="flex items-center justify-center gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs">
       <span className="text-muted-foreground">All <span className="font-medium tabular-nums text-foreground">{pageSize}</span> on this page are selected.</span>
-      <button type="button" onClick={onSelectAllMatching} className="font-medium text-primary hover:underline">
+      <button type="button" onClick={onSelectAllMatching} className="font-medium text-signal-text hover:underline">
         Select all {total.toLocaleString()} matching
       </button>
     </div>

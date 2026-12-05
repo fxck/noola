@@ -151,7 +151,7 @@ export function SettingsSsoPage() {
                         onClick={() => set({ provider: p })}
                         className={cn(
                           "rounded-full border px-3 py-1 text-xs font-medium uppercase transition-colors",
-                          draft.provider === p ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                          draft.provider === p ? "border-primary bg-primary/5 text-signal-text" : "border-border text-muted-foreground hover:text-foreground",
                         )}
                       >
                         {p}

@@ -437,7 +437,7 @@ function IdentityVerificationCard({
   return (
     <div className="space-y-3 rounded-xl border p-4">
       <div className="flex items-start gap-3">
-        <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+        <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/5 text-signal-text">
           <ShieldCheck className="size-4" />
         </div>
         <div className="min-w-0 flex-1">

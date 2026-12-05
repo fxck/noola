@@ -312,7 +312,7 @@ export function SettingsDiscordMirrorPage() {
         <ConnectServerSection connectedGuildIds={guilds.map((g) => g.id)} onLinked={() => setReloadKey((k) => k + 1)} />
 
         {!botOnline && (
-          <div className="rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-small text-warning">
+          <div className="rounded-lg border border-warning/40 bg-warning/5 px-3.5 py-2.5 text-small text-warning">
             The Discord bot is offline right now — dropdown pickers are unavailable, but you can still paste channel and
             role IDs by hand.
           </div>
@@ -498,7 +498,7 @@ export function SettingsDiscordMirrorPage() {
                                           else cur.add(p);
                                           patch(b._key, { filter: { ...b.filter, priorities: [...cur] } });
                                         }}
-                                        className={`rounded-full border px-2.5 py-0.5 text-micro transition-colors ${on ? "border-primary/50 bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent"}`}
+                                        className={`rounded-full border px-2.5 py-0.5 text-micro transition-colors ${on ? "border-primary/50 bg-primary/5 text-signal-text" : "text-muted-foreground hover:bg-accent"}`}
                                       >
                                         {p}
                                       </button>

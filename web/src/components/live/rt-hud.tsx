@@ -40,7 +40,7 @@ export function RtHud({ className }: { className?: string }) {
         {presence.length}
       </span>
       <Dot />
-      <span className="truncate text-muted-foreground/70" title="build">
+      <span className="truncate text-muted-foreground" title="build">
         {BUILD_ID}
       </span>
     </div>

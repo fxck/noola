@@ -23,7 +23,7 @@ export const PRIORITY_META: Record<TicketPriority, { label: string; dot: string;
   low: {
     label: "Low",
     dot: "bg-slate-300 dark:bg-slate-600",
-    chip: "border-border bg-transparent text-muted-foreground/70",
+    chip: "border-border bg-transparent text-muted-foreground",
   },
 };
 

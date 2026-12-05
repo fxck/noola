@@ -395,7 +395,7 @@ export function ContextRail({
                   href={`https://discord.com/channels/${t.external_guild_id}/${t.external_thread_id}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex items-center gap-1 rounded text-signal-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   View in Discord <ArrowUpRight className="size-3.5" />
                 </a>
@@ -475,9 +475,9 @@ function RecentConversations({ contactId, currentId }: { contactId: string; curr
   }, [contactId, currentId]);
 
   if (tickets === null)
-    return <p className="py-1 text-xs text-muted-foreground/70">Loading…</p>;
+    return <p className="py-1 text-xs text-muted-foreground">Loading…</p>;
   if (tickets.length === 0)
-    return <p className="py-1 text-xs text-muted-foreground/70">No other conversations yet.</p>;
+    return <p className="py-1 text-xs text-muted-foreground">No other conversations yet.</p>;
 
   return (
     <ul className="-mx-1.5 flex flex-col">
@@ -579,7 +579,7 @@ function DiscordMirrorPanel({
         href={state.url}
         target="_blank"
         rel="noreferrer"
-        className="inline-flex items-center gap-1 text-small text-primary hover:underline"
+        className="inline-flex items-center gap-1 text-small text-signal-text hover:underline"
       >
         Open the forum post <ArrowUpRight className="size-3.5" />
       </a>
@@ -593,7 +593,7 @@ function DiscordMirrorPanel({
         </p>
         <button
           type="button"
-          className="text-micro text-primary hover:underline disabled:opacity-50"
+          className="text-micro text-signal-text hover:underline disabled:opacity-50"
           onClick={() => void push()}
           disabled={pushing}
         >
@@ -646,7 +646,7 @@ function TagEditor({
             onClick={() => onCommit(tags.filter((x) => x !== tag))}
             disabled={saving}
             aria-label={`Remove tag ${tag}`}
-            className="rounded-sm p-0.5 text-muted-foreground/50 opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/tag:opacity-100"
+            className="rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/tag:opacity-100"
           >
             <X className="size-3" />
           </button>
@@ -687,7 +687,7 @@ function TagEditor({
             className="h-7 text-xs"
             maxLength={40}
           />
-          <p className="pt-1.5 text-micro text-muted-foreground/70">Enter adds — keep typing for more.</p>
+          <p className="pt-1.5 text-micro text-muted-foreground">Enter adds — keep typing for more.</p>
         </div>
       </Popover>
     </div>
@@ -768,9 +768,9 @@ function ParticipantsPanel({
   return (
     <div className="flex flex-col gap-1.5">
       {participants === null ? (
-        <p className="py-1 text-xs text-muted-foreground/70">Loading…</p>
+        <p className="py-1 text-xs text-muted-foreground">Loading…</p>
       ) : current.length === 0 ? (
-        <p className="py-1 text-xs text-muted-foreground/70">No participants yet.</p>
+        <p className="py-1 text-xs text-muted-foreground">No participants yet.</p>
       ) : (
         <ul className="-mx-1.5 flex flex-col">
           {current.map((p) => (
@@ -784,7 +784,7 @@ function ParticipantsPanel({
                 type="button"
                 onClick={() => void remove(p.userId)}
                 aria-label={`Remove ${p.name ?? "participant"}`}
-                className="rounded-sm p-0.5 text-muted-foreground/50 opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/pt:opacity-100"
+                className="rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/pt:opacity-100"
               >
                 <X className="size-3.5" />
               </button>

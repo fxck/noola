@@ -411,6 +411,21 @@ export default async function ticketRoutes(app: FastifyInstance): Promise<void> 
     return { language: await outboundLanguage(tenantId, id).catch(() => null) };
   }));
 
+  // Delivery reports, read receipts and auto-replies about the conversation, shown as one-line events in the thread.
+  app.get("/tickets/:id/mail-reports", tenanted(async (tenantId, req) => {
+    const id = (req.params as { id: string }).id;
+    const r = await withTenant(tenantId, (c) =>
+      c.query(
+        `SELECT * FROM (
+           SELECT id, message_id, kind, recipient, reporter, detail, created_at FROM mail_reports
+            WHERE ticket_id = $1 ORDER BY created_at DESC LIMIT 200) newest
+          ORDER BY created_at`,
+        [id],
+      ),
+    ).catch(() => ({ rows: [] }));
+    return { reports: r.rows };
+  }));
+
   // Manual "Push to Discord" — mirror this ticket regardless of the binding filter.
   app.post("/tickets/:id/mirror", tenanted(async (tenantId, req, reply) => {
     const { id } = req.params as { id: string };

@@ -239,7 +239,7 @@ export function OpsView() {
                 {!data.slaEnabled ? (
                   <p className="py-4 text-center text-xs text-muted-foreground">
                     SLA policy is off — turn it on in{" "}
-                    <Link to="/settings/sla" className="font-medium text-primary underline-offset-4 hover:underline">
+                    <Link to="/settings/sla" className="font-medium text-signal-text underline-offset-4 hover:underline">
                       Settings → SLA
                     </Link>{" "}
                     to watch targets here.

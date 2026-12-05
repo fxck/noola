@@ -112,7 +112,7 @@ export function SettingsClassificationPage() {
           {/* ── Topics ─────────────────────────────────────────── */}
           <section className="space-y-4 rounded-xl border bg-card p-6 shadow-sm">
             <div className="flex items-center gap-2">
-              <Hash className="size-4 text-primary" />
+              <Hash className="size-4 text-signal-text" />
               <div>
                 <p className="text-sm font-medium text-foreground">Topics</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
@@ -142,7 +142,7 @@ export function SettingsClassificationPage() {
           {/* ── Reaction triage (Slack channels + Discord ops-mirror forum) ── */}
           <section className="space-y-4 rounded-xl border bg-card p-6 shadow-sm">
             <div className="flex items-center gap-2">
-              <Smile className="size-4 text-primary" />
+              <Smile className="size-4 text-signal-text" />
               <div>
                 <p className="text-sm font-medium text-foreground">Reaction triage</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
@@ -303,7 +303,7 @@ export function SettingsClassificationPage() {
           </section>
 
           <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
-            <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+            <Info className="mt-0.5 size-4 shrink-0 text-signal-text" />
             <p>
               These are configuration tables, not flows. For branching, multi-step logic build a flow in{" "}
               <Link to="/studio" className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline">

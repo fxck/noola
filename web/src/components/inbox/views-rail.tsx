@@ -157,7 +157,7 @@ export function ViewsRail({
         ))}
         {teams.length > 0 && (
           <>
-            <div className="px-2.5 pb-1 pt-3 text-micro font-medium uppercase tracking-wider text-muted-foreground/70">
+            <div className="px-2.5 pb-1 pt-3 text-micro font-medium uppercase tracking-wider text-muted-foreground">
               Teams
             </div>
             {teams.map((team) => (

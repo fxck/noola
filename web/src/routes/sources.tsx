@@ -534,7 +534,7 @@ export function SourcesPage() {
             {s.last_synced_at && <> · synced {relativeTime(s.last_synced_at)}</>}
           </span>
           {nerd && (
-            <span className="hidden max-w-[10rem] truncate font-mono text-micro text-muted-foreground/60 lg:inline">
+            <span className="hidden max-w-[10rem] truncate font-mono text-micro text-muted-foreground lg:inline">
               {s.kind}·{s.id}
             </span>
           )}
@@ -605,14 +605,14 @@ export function SourcesPage() {
           <FileText className="size-4 shrink-0 text-muted-foreground" />
           <span className="truncate text-small font-medium group-hover:underline">{base}</span>
         </button>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 text-micro tabular-nums text-muted-foreground/70">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 text-micro tabular-nums text-muted-foreground">
           <span className="hidden sm:inline">
             {compactNum(d.chunk_count)} {d.chunk_count === 1 ? "chunk" : "chunks"}
           </span>
           <span className="hidden text-muted-foreground/40 sm:inline">·</span>
           <span className="hidden sm:inline">{relativeTime(d.created_at)}</span>
           {nerd && (
-            <span className="hidden max-w-[11rem] truncate font-mono text-micro text-muted-foreground/60 md:inline">
+            <span className="hidden max-w-[11rem] truncate font-mono text-micro text-muted-foreground md:inline">
               {d.status}·{compactNum(d.char_count)}c·{typeLabel(d.content_type)}
             </span>
           )}
@@ -680,7 +680,7 @@ export function SourcesPage() {
         </div>
         <ul className="divide-y divide-border/50">{displayedSources.map(renderConnectionRow)}</ul>
         {nerd && sourceTotals.count > 0 && (
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-4 py-3 font-mono text-micro tabular-nums text-muted-foreground/80">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-4 py-3 font-mono text-micro tabular-nums text-muted-foreground">
             <span className="text-foreground/70">{compactNum(sourceTotals.count)} connected</span>
             <span className="text-muted-foreground/40">·</span>
             <span>Σ {compactNum(sourceTotals.pages)} docs</span>
@@ -703,7 +703,7 @@ export function SourcesPage() {
             >
               <span className="shrink-0" role="status" aria-label={p.state}>
                 {p.state === "uploading" ? (
-                  <Loader2 className="size-3.5 animate-spin text-primary motion-reduce:animate-none" />
+                  <Loader2 className="size-3.5 animate-spin text-signal-text motion-reduce:animate-none" />
                 ) : p.state === "done" ? (
                   <Check className="size-3.5 text-success" />
                 ) : (
@@ -715,7 +715,7 @@ export function SourcesPage() {
                   <span className="min-w-0 truncate text-small font-medium" title={p.name}>
                     {p.name}
                   </span>
-                  <span className="shrink-0 text-micro tabular-nums text-muted-foreground/70">
+                  <span className="shrink-0 text-micro tabular-nums text-muted-foreground">
                     {formatBytes(p.size)}
                   </span>
                 </div>
@@ -804,7 +804,7 @@ export function SourcesPage() {
                   />
                   <Folder className="size-3 shrink-0" />
                   <span className="truncate">{folder}</span>
-                  <span className="tabular-nums text-muted-foreground/50">{items.length}</span>
+                  <span className="tabular-nums text-muted-foreground">{items.length}</span>
                 </button>
                 {!collapsed && (
                   <div className="divide-y divide-border/40 border-b border-border/50">
@@ -815,7 +815,7 @@ export function SourcesPage() {
             );
           })}
           {nerd && (documents?.length ?? 0) > 0 && (
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-4 py-3 font-mono text-micro tabular-nums text-muted-foreground/80">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-4 py-3 font-mono text-micro tabular-nums text-muted-foreground">
               <span className="text-foreground/70">{compactNum(totals.docs)} uploads</span>
               <span className="text-muted-foreground/40">·</span>
               <span>Σ {compactNum(totals.chunks)} chunks</span>
@@ -994,7 +994,7 @@ export function SourcesPage() {
             className="motion-overlay pointer-events-none absolute inset-0 z-20 bg-background/80 backdrop-blur-sm [animation-duration:140ms]"
           >
             <div className="absolute inset-3 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary/60">
-              <UploadCloud className="size-8 text-primary" />
+              <UploadCloud className="size-8 text-signal-text" />
               <p className="text-sm font-medium">Drop files to upload</p>
               <p className="text-xs text-muted-foreground">.txt, .md, .html</p>
             </div>
@@ -1259,15 +1259,15 @@ function AiSourcesNote() {
   }, []);
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
-      <Sparkles className="size-3.5 shrink-0 text-primary" />
+      <Sparkles className="size-3.5 shrink-0 text-signal-text" />
       <span className="text-foreground/80">The AI also answers from:</span>
       <Link to="/kb" className="font-medium text-foreground underline-offset-2 hover:underline">
         Knowledge Base{kbCount != null ? ` (${kbCount.toLocaleString()})` : ""}
       </Link>
-      <span className="text-muted-foreground/70">— the only source for public/widget answers</span>
+      <span className="text-muted-foreground">— the only source for public/widget answers</span>
       <span className="text-muted-foreground/40">·</span>
       <span className="text-foreground/80">resolved tickets</span>
-      <span className="text-muted-foreground/70">— drafts for human agents only, never public</span>
+      <span className="text-muted-foreground">— drafts for human agents only, never public</span>
     </div>
   );
 }
@@ -1314,12 +1314,12 @@ function SourcePages({ source }: { source: SourceRow }) {
     <section className="mt-6">
       <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {source.kind === "url" ? "Pages" : "Documents"}
-        {total > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground/70">· {total.toLocaleString()} indexed</span>}
+        {total > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground">· {total.toLocaleString()} indexed</span>}
       </h3>
 
       {!hasPages ? (
         <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-          <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
+          <Sparkles className="mt-0.5 size-4 shrink-0 text-signal-text" />
           <p>
             {source.status === "syncing" ? (
               <>Crawling now — {noun}s will appear here as they're ingested and indexed.</>
@@ -1344,7 +1344,7 @@ function SourcePages({ source }: { source: SourceRow }) {
                       href={d.filename}
                       target="_blank"
                       rel="noreferrer"
-                      className="min-w-0 flex-1 truncate font-mono text-muted-foreground hover:text-primary hover:underline"
+                      className="min-w-0 flex-1 truncate font-mono text-muted-foreground hover:text-signal-text hover:underline"
                       title={d.filename}
                     >
                       {d.filename.replace(/^https?:\/\//, "")}
@@ -1354,7 +1354,7 @@ function SourcePages({ source }: { source: SourceRow }) {
                       {d.filename}
                     </span>
                   )}
-                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground/60">
+                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
                     {d.chunk_count.toLocaleString()} chunks
                   </span>
                 </li>
@@ -1404,7 +1404,7 @@ function fmtBytes(n: number): string {
 function OutcomeBadge({ outcome }: { outcome: CrawlLogEntry["outcome"] }) {
   if (outcome === "markdown") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 text-primary" title="Indexed the clean .md twin">
+      <span className="inline-flex shrink-0 items-center gap-1 text-signal-text" title="Indexed the clean .md twin">
         <FileText className="size-3" /> md
       </span>
     );
@@ -1451,7 +1451,7 @@ function CrawlLogPanel({ s }: { s: SourceRow }) {
       <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         Crawl log
         {log.finishedAt && (
-          <span className="font-normal normal-case tracking-normal text-muted-foreground/70" title={abs(log.finishedAt)}>
+          <span className="font-normal normal-case tracking-normal text-muted-foreground" title={abs(log.finishedAt)}>
             · last run {relativeTime(log.finishedAt)}
           </span>
         )}
@@ -1520,7 +1520,7 @@ function CrawlLogPanel({ s }: { s: SourceRow }) {
                     {e.url.replace(/^https?:\/\//, "")}
                   </span>
                   {typeof e.bytes === "number" && (
-                    <span className="shrink-0 font-mono tabular-nums text-muted-foreground/60">{fmtBytes(e.bytes)}</span>
+                    <span className="shrink-0 font-mono tabular-nums text-muted-foreground">{fmtBytes(e.bytes)}</span>
                   )}
                 </li>
               ))}
@@ -1555,7 +1555,7 @@ function SourceFacts({ s, nerd }: { s: SourceRow; nerd: boolean }) {
       <FactRow label="Status">
         <span className={cn("inline-flex items-center gap-1.5", s.status === "error" && "text-destructive")}>
           {s.status === "syncing" ? (
-            <Loader2 className="size-3 animate-spin text-primary motion-reduce:animate-none" />
+            <Loader2 className="size-3 animate-spin text-signal-text motion-reduce:animate-none" />
           ) : (
             <span
               className={cn(

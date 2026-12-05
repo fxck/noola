@@ -436,7 +436,7 @@ export function SettingsMembersPage() {
                                 const back = oooBack(routing.ooo_until);
                                 return (
                                   <span
-                                    className="whitespace-nowrap rounded-full bg-warning/15 px-2 py-0.5 text-micro font-medium text-warning"
+                                    className="whitespace-nowrap rounded-full bg-warning/5 px-2 py-0.5 text-micro font-medium text-warning"
                                     title={back ? `Back ${back.full}` : undefined}
                                   >
                                     {back ? `Away · back ${back.short}` : "Away"}

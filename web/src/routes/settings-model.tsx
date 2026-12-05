@@ -632,7 +632,7 @@ export function SettingsModelPage() {
                   </div>
                   {answersOff && (
                     <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                      <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
+                      <Sparkles className="mt-0.5 size-4 shrink-0 text-signal-text" />
                       <p>
                         Every job runs on the built-in assistant.
                         {providers.length > 0
@@ -698,7 +698,7 @@ export function SettingsModelPage() {
                     )}
                   >
                     {testResult.ok ? (
-                      <Check className="mt-0.5 size-4 shrink-0 text-primary" />
+                      <Check className="mt-0.5 size-4 shrink-0 text-signal-text" />
                     ) : (
                       <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
                     )}
@@ -709,7 +709,7 @@ export function SettingsModelPage() {
                           {testResult.jobs.map((j) => (
                             <li key={j.job} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               {j.ok ? (
-                                <Check className="size-3.5 shrink-0 text-primary" />
+                                <Check className="size-3.5 shrink-0 text-signal-text" />
                               ) : (
                                 <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
                               )}

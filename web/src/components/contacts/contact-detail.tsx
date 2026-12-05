@@ -381,7 +381,7 @@ export function ContactDetail({
         <main className="min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-3xl px-6 py-5">
             {nerd && (
-              <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-micro tabular-nums text-muted-foreground/80">
+              <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-micro tabular-nums text-muted-foreground">
                 <span>id {c.id}</span>
                 {c.external_id && (
                   <>
@@ -403,7 +403,7 @@ export function ContactDetail({
               <h3 className="mb-2 flex items-center gap-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
                 <MessagesSquare className="size-3.5" /> Conversations
                 {history && history.tickets.length > 0 && (
-                  <span className="tabular-nums text-muted-foreground/70">{history.tickets.length}</span>
+                  <span className="tabular-nums text-muted-foreground">{history.tickets.length}</span>
                 )}
               </h3>
               <ConversationList history={history} state={historyState} />
@@ -466,7 +466,7 @@ export function ContactDetail({
 // ── Contact intelligence header — the verdict + the stat tiles that earn the hero. This is the
 // page doing the synthesis: a $0-spend power user reads as an OPPORTUNITY, not a neutral gray row. ──
 const TONE_TEXT: Record<Tone, string> = {
-  opportunity: "text-primary",
+  opportunity: "text-signal-text",
   risk: "text-destructive",
   success: "text-success",
   info: "text-info",
@@ -709,7 +709,7 @@ function ContactFacts({
           <dl className="flex flex-col">
             {technicalAttrs.map(([k, v]) => (
               <FactRow key={k} label={k}>
-                <span className="min-w-0 truncate font-mono text-micro text-muted-foreground/80" title={v}>
+                <span className="min-w-0 truncate font-mono text-micro text-muted-foreground" title={v}>
                   {v}
                 </span>
               </FactRow>
@@ -726,7 +726,7 @@ function ContactFacts({
                 <ChannelIcon channel={i.channel_type} className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate">{channelLabel(i.channel_type)}</span>
                 <span
-                  className="shrink-0 truncate font-mono text-micro text-muted-foreground/70"
+                  className="shrink-0 truncate font-mono text-micro text-muted-foreground"
                   title={i.external_id}
                 >
                   {i.external_id.length > 14 ? `${i.external_id.slice(0, 14)}…` : i.external_id}
@@ -744,12 +744,12 @@ function ContactFacts({
 // into the inbox. Reuses the page-level history fetch.
 function ConversationList({ history, state }: { history: ContactHistory | null; state: LoadState }) {
   if (state === "unavailable")
-    return <p className="py-1 text-xs text-muted-foreground/70">Conversation history isn't available on this server yet.</p>;
+    return <p className="py-1 text-xs text-muted-foreground">Conversation history isn't available on this server yet.</p>;
   if (state === "error")
-    return <p className="py-1 text-xs text-muted-foreground/70">Couldn't load conversations.</p>;
-  if (history === null) return <p className="py-1 text-xs text-muted-foreground/70">Loading…</p>;
+    return <p className="py-1 text-xs text-muted-foreground">Couldn't load conversations.</p>;
+  if (history === null) return <p className="py-1 text-xs text-muted-foreground">Loading…</p>;
   if (history.tickets.length === 0)
-    return <p className="py-1 text-xs text-muted-foreground/70">No conversations yet.</p>;
+    return <p className="py-1 text-xs text-muted-foreground">No conversations yet.</p>;
 
   return (
     <ul className="-mx-1.5 flex flex-col">
@@ -822,7 +822,7 @@ function EventTimeline({ contactId }: { contactId: string }) {
         <div className="flex flex-col items-center gap-1.5 rounded-lg border border-dashed p-6 text-center">
           <Activity className="size-5 text-muted-foreground/50" />
           <p className="text-sm text-muted-foreground">No events yet.</p>
-          <p className="text-xs text-muted-foreground/70">
+          <p className="text-xs text-muted-foreground">
             Track custom events via the API (<code className="rounded bg-muted px-1 py-0.5">POST /public/events</code>).
           </p>
         </div>

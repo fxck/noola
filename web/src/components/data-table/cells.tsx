@@ -184,7 +184,7 @@ export function MetricDrillCell({
       params={params as never}
       search={search as never}
       onClick={(e) => e.stopPropagation()}
-      className={cn(cls, "font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded")}
+      className={cn(cls, "font-medium text-signal-text underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded")}
     >
       {format(n)}
     </Link>

@@ -59,7 +59,7 @@ export function RetrievalPanel({
   return (
     <div className="shrink-0 border-b bg-muted/20">
       <div className={cn(shell, "flex items-center gap-2 py-2")}>
-        <Sparkles className="size-4 shrink-0 text-primary" />
+        <Sparkles className="size-4 shrink-0 text-signal-text" />
         <Input
           autoFocus
           value={query}
@@ -89,7 +89,7 @@ export function RetrievalPanel({
                   } for “${query.trim()}”`}
             </span>
             {nerd && !retrieving && retrieveMs != null && (
-              <span className="font-mono text-micro tabular-nums text-muted-foreground/70">
+              <span className="font-mono text-micro tabular-nums text-muted-foreground">
                 · {hits?.length ?? 0} hits · {retrieveMs}ms · {EMBED_DIM}-d knn
               </span>
             )}

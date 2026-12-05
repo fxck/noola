@@ -58,7 +58,7 @@ function GovernCard({ icon: Icon, title, to, children }: {
         <h2 className="text-sm font-semibold">{title}</h2>
         <Link
           to={to}
-          className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+          className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-signal-text underline-offset-4 hover:underline"
         >
           Configure <ArrowRight className="size-3" />
         </Link>
@@ -135,7 +135,7 @@ export function SettingsAiPage() {
                       <span className="font-medium text-destructive">Kill switch is on</span> — all
                       auto-sending is paused; drafts still queue for review.
                     </span>
-                    <Link to="/settings/autoreply" className="ml-auto text-xs font-medium text-primary underline-offset-4 hover:underline">
+                    <Link to="/settings/autoreply" className="ml-auto text-xs font-medium text-signal-text underline-offset-4 hover:underline">
                       Manage
                     </Link>
                   </div>

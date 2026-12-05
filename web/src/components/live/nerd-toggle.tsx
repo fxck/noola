@@ -18,7 +18,7 @@ export function NerdToggle() {
       title={nerd ? "Nerd mode: on — hide instrument stats" : "Nerd mode: off — show instrument stats"}
       aria-label="Toggle nerd mode"
       aria-pressed={nerd}
-      className={cn(nerd && "text-primary")}
+      className={cn(nerd && "text-signal-text")}
     >
       <Terminal />
     </Button>

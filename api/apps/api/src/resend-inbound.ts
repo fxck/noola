@@ -180,6 +180,8 @@ export async function ingestResendInbound(
     date: headerValue(h, "date"), messageId: headerValue(h, "message-id") ?? data.message_id,
     inReplyTo: headerValue(h, "in-reply-to"), references: headerValue(h, "references"),
     authResults: headerValue(h, "authentication-results"), returnPath: headerValue(h, "return-path"),
+    contentType: headerValue(h, "content-type"), autoSubmitted: headerValue(h, "auto-submitted"),
+    autoReply: headerValue(h, "x-autoreply") ?? headerValue(h, "x-autorespond"), precedence: headerValue(h, "precedence"),
   };
   const from = parseAddress(data.from ?? email?.from);
   const cc = [...(data.to ?? []), ...(data.cc ?? []), ...asArray(email?.to)]

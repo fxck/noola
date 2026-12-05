@@ -478,7 +478,7 @@ function buildBroadcastColumns(onEdit: (b: Broadcast) => void, onDuplicate: (b: 
         return n > 0 ? (
           <span className="tabular-nums text-destructive" title={`${n.toLocaleString()} bounced`}>{rate(n, b.sent_count)}</span>
         ) : (
-          <span className="text-muted-foreground/50">—</span>
+          <span className="text-muted-foreground">—</span>
         );
       },
     }),
@@ -1617,7 +1617,7 @@ function ComposeBroadcast({
                   )}
                 >
                   <span className="flex items-center gap-1.5 text-xs font-medium">
-                    <ChannelIcon channel={id} className={on ? "text-primary" : undefined} />
+                    <ChannelIcon channel={id} className={on ? "text-signal-text" : undefined} />
                     {CHANNEL_LABEL[id]}
                   </span>
                   <span className="truncate text-micro tabular-nums text-muted-foreground">
@@ -1979,7 +1979,7 @@ function ComposeBroadcast({
                                 className={cn(
                                   "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                                   on
-                                    ? "border-primary bg-primary/10 text-primary"
+                                    ? "border-primary bg-primary/5 text-signal-text"
                                     : "border-border text-muted-foreground hover:text-foreground",
                                 )}
                               >
@@ -2621,7 +2621,7 @@ export function BroadcastDetail({
                   {/* email rows carry open/click moments, so they earn a quiet
                       header naming the columns; chat rows stay label-free */}
                   {isEmailB && (
-                    <li className="flex items-center gap-3 px-4 py-1.5 text-micro font-medium uppercase tracking-wider text-muted-foreground/70">
+                    <li className="flex items-center gap-3 px-4 py-1.5 text-micro font-medium uppercase tracking-wider text-muted-foreground">
                       <span aria-hidden className="w-3.5 shrink-0" />
                       <span className="min-w-0 flex-1">Recipient</span>
                       <span className="w-16 shrink-0 text-right">Opened</span>
@@ -3135,7 +3135,7 @@ function ActivityChart({ series }: { series: BroadcastTimeseries }) {
         </div>
       </div>
       {/* axis endpoints + legend */}
-      <div className="mt-1.5 flex items-center justify-between gap-3 text-micro tabular-nums text-muted-foreground/70">
+      <div className="mt-1.5 flex items-center justify-between gap-3 text-micro tabular-nums text-muted-foreground">
         <span>{buckets[0] ? fmt(buckets[0].t) : ""}</span>
         <span>{buckets.length > 1 ? fmt(buckets[buckets.length - 1].t) : ""}</span>
       </div>
@@ -3196,7 +3196,7 @@ function EngagementStat({
 function EngagementMoment({ iso, what }: { iso: string | null; what: string }) {
   if (!iso) {
     return (
-      <span aria-label={`Not ${what.toLowerCase()}`} className="w-16 shrink-0 text-right text-xs text-muted-foreground/50">
+      <span aria-label={`Not ${what.toLowerCase()}`} className="w-16 shrink-0 text-right text-xs text-muted-foreground">
         —
       </span>
     );

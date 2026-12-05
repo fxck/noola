@@ -97,7 +97,7 @@ export function TraceList({
                       to="/tickets/$ticketId"
                       params={{ ticketId: t.ticketId }}
                       onClick={(e) => e.stopPropagation()}
-                      className="block truncate text-primary hover:underline"
+                      className="block truncate text-signal-text hover:underline"
                       title={t.ticketSubject ?? undefined}
                     >
                       {t.ticketSubject || "Open conversation"}

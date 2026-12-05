@@ -6,6 +6,7 @@ import {
   type AgentUser,
   type ReplyChannels,
   type ScheduledReply,
+  type MailReport,
   fetchMessages,
   fetchScheduledReplies,
   cancelScheduledReply,
@@ -29,6 +30,7 @@ import { Composer, type ComposerHandle } from "@/components/inbox/composer";
 import { MessageBubble, NoteBubble, PendingReplyBubble } from "@/components/inbox/message-bubble";
 import { AiDecisionLine, useAutoreplyDecisions } from "@/components/inbox/ai-decision-line";
 import type { AutoreplyDecision } from "@/lib/autoreply";
+import { MailReportLine, useMailReports } from "@/components/inbox/mail-report-line";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useRealtime } from "@/lib/realtime-context";
@@ -216,18 +218,22 @@ export function ThreadPane({
     }
   }
 
+  const mailReports = useMailReports(ticket.id, refreshKey);
+
   // The conversation's messages and internal notes in time order, with `_note` picking the bubble.
   // A decision whose message isn't in the thread joins the stream by its own time.
   type TimelineItem =
-    | (Message & { _note?: false; _decision?: false })
-    | (Note & { _note: true; _decision?: false })
-    | { _note?: false; _decision: true; id: string; created_at: string; decision: AutoreplyDecision };
+    | (Message & { _note?: false; _decision?: false; _report?: false })
+    | (Note & { _note: true; _decision?: false; _report?: false })
+    | { _note?: false; _decision: true; _report?: false; id: string; created_at: string; decision: AutoreplyDecision }
+    | { _note?: false; _decision?: false; _report: true; id: string; created_at: string; report: MailReport };
   const timeline: TimelineItem[] = [
     ...((messages ?? []) as TimelineItem[]),
     ...notes.map((n) => ({ ...n, _note: true as const })),
     ...decisions
       .filter((d) => d.created_at && !(d.message_id && messageIds.has(d.message_id)))
       .map((d, i) => ({ _decision: true as const, id: d.id ?? `${d.message_id ?? ""}-${i}`, created_at: d.created_at!, decision: d })),
+    ...mailReports.map((r) => ({ _report: true as const, id: r.id, created_at: r.created_at, report: r })),
   ].sort((a, b) => a.created_at.localeCompare(b.created_at));
 
   // Omnichannel: only surface a per-message channel badge when the conversation
@@ -432,11 +438,19 @@ export function ThreadPane({
                 // that opens a new day earns the marker like any message.
                 const prev = timeline[i - 1];
                 const newDay = prev != null && localDayKey(prev.created_at) !== localDayKey(item.created_at);
-                const key = item._note ? `note-${item.id}` : item._decision ? `decision-${item.id}` : item.id;
+                const key = item._note
+                  ? `note-${item.id}`
+                  : item._decision
+                    ? `decision-${item.id}`
+                    : item._report
+                      ? `report-${item.id}`
+                      : item.id;
                 return (
                   <Fragment key={key}>
                     {newDay && <DaySeparator label={dayLabel(item.created_at)} />}
-                    {item._decision ? (
+                    {item._report ? (
+                      <MailReportLine report={item.report} />
+                    ) : item._decision ? (
                       <AiDecisionLine decision={item.decision} attached={false} />
                     ) : item._note ? (
                       <NoteBubble
@@ -457,13 +471,13 @@ export function ThreadPane({
                         contactAvatarUrl={ticket.contact_avatar_url}
                       />
                     )}
-                    {!item._note && !item._decision &&
+                    {!item._note && !item._decision && !item._report &&
                       decisionsByMessage.get(item.id)?.map((d, j) => (
                         <AiDecisionLine key={`decision-${d.id ?? j}`} decision={d} attached />
                       ))}
                     {/* One chat-style read receipt, anchored under the newest agent message the
                         customer has seen. Right-aligned + muted to match the agent bubble's meta line. */}
-                    {!item._note && !item._decision && lastSeenAgentMsg && item.id === lastSeenAgentMsg.id && lastSeenAgentMsg.seen_at && (
+                    {!item._note && !item._decision && !item._report && lastSeenAgentMsg && item.id === lastSeenAgentMsg.id && lastSeenAgentMsg.seen_at && (
                       <li className="-mt-2 flex justify-end px-1 text-micro text-muted-foreground/80">
                         Seen · {relativeTime(lastSeenAgentMsg.seen_at)}
                       </li>

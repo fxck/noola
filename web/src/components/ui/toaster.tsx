@@ -134,7 +134,7 @@ toast.dismiss = (id) => dismiss(id);
 function KindIcon({ kind }: { kind: ToastKind }): JSX.Element {
   if (kind === "error") return <AlertTriangle className="size-4 text-destructive" />;
   if (kind === "info") return <Info className="size-4 text-muted-foreground" />;
-  return <Check className="size-4 text-primary" />;
+  return <Check className="size-4 text-signal-text" />;
 }
 
 function borderForKind(kind: ToastKind): string {

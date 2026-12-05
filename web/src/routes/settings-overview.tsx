@@ -49,7 +49,7 @@ export function SettingsOverviewPage() {
       <div className="max-w-4xl space-y-8 px-6 pb-12 pt-4">
         {SETTINGS_GROUPS.map((group) => (
           <section key={group.label}>
-            <h2 className="mb-2.5 text-micro font-semibold uppercase tracking-wider text-muted-foreground/70">
+            <h2 className="mb-2.5 text-micro font-semibold uppercase tracking-wider text-muted-foreground">
               {group.label}
             </h2>
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -59,7 +59,7 @@ export function SettingsOverviewPage() {
                   to={to}
                   className="group flex items-start gap-3 rounded-xl border bg-card p-3.5 shadow-sm transition-[transform,border-color,background-color] duration-200 ease-out hover:-translate-y-0.5 hover:border-primary/40 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:translate-y-0 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
                 >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background text-muted-foreground transition-colors group-hover:border-primary/40 group-hover:text-primary">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background text-muted-foreground transition-colors group-hover:border-primary/40 group-hover:text-signal-text">
                     <Icon className="size-4" />
                   </span>
                   <span className="min-w-0">

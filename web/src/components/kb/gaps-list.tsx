@@ -172,7 +172,7 @@ export function GapsList({
   );
 }
 
-const LINK = "text-primary underline-offset-2 hover:underline";
+const LINK = "text-signal-text underline-offset-2 hover:underline";
 
 export function GapDetail({
   gap: g,
@@ -208,7 +208,7 @@ export function GapDetail({
           <ChevronLeft className="size-4" /> Gaps
         </Button>
       )}
-      <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
+      <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground">
         {REVIEW_KIND_LABELS[g.kind]}
       </span>
       <h2 className="mt-1 text-xl font-semibold tracking-tight text-balance">{g.question}</h2>
