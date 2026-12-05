@@ -2,7 +2,8 @@ import { withTenant } from "@repo/db";
 import { csatSummary, type CsatSummary } from "./csat.js";
 import { npsSummary, type NpsSummary } from "./nps.js";
 import { localeName } from "./locale.js";
-import { getSlaPolicy, computeSla } from "./sla.js";
+import { getSlaPolicy, computeSla, type SlaTicketInput } from "./sla.js";
+import { SLA_PAUSES_SQL } from "./sla-sql.js";
 
 // Support analytics — the reporting layer. Everything is a cheap aggregate over tickets +
 // messages, RLS-scoped (withTenant → tenant GUC). One round-trip per widget; the dashboard
@@ -290,7 +291,8 @@ export async function getSlaReport(tenantId: string, weeks = 8): Promise<SlaRepo
                  WHERE tem.tenant_id = t.tenant_id AND tem.id = t.team_id) AS team_name,
               (SELECT min(m.created_at) FROM messages m
                  WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
-                   AND m.author_type = 'agent') AS first_response_at
+                   AND m.author_type = 'agent') AS first_response_at,
+              ${SLA_PAUSES_SQL} AS sla_pauses
          FROM tickets t
         WHERE t.created_at > now() - make_interval(weeks => $1)
           AND t.merged_into IS NULL AND t.spam_at IS NULL
@@ -300,6 +302,7 @@ export async function getSlaReport(tenantId: string, weeks = 8): Promise<SlaRepo
     return r.rows as Array<{
       id: string; created_at: string; closed_at: string | null; priority: string;
       team_id: string | null; team_name: string | null; week: string; first_response_at: string | null;
+      sla_pauses: SlaTicketInput["sla_pauses"];
     }>;
   });
 
@@ -430,7 +433,8 @@ export async function getOpsDashboard(tenantId: string): Promise<OpsDashboard> {
                 (SELECT tem.name FROM teams tem WHERE tem.tenant_id = t.tenant_id AND tem.id = t.team_id) AS team_name,
                 (SELECT min(m.created_at) FROM messages m
                    WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
-                     AND m.author_type = 'agent') AS first_response_at
+                     AND m.author_type = 'agent') AS first_response_at,
+                ${SLA_PAUSES_SQL} AS sla_pauses
            FROM tickets t
            LEFT JOIN contacts co ON co.tenant_id = t.tenant_id AND co.id = t.contact_id
           WHERE t.status = 'open' AND t.spam_at IS NULL AND (t.snoozed_until IS NULL OR t.snoozed_until <= now())`,
@@ -438,7 +442,7 @@ export async function getOpsDashboard(tenantId: string): Promise<OpsDashboard> {
       const now = Date.now();
       const rows: (OpsTicketRef & { dueMs: number })[] = [];
       for (const t of openR.rows as Array<Record<string, unknown>>) {
-        const sla = computeSla(policy, t as { created_at: string; closed_at: string | null; first_response_at: string | null }, now);
+        const sla = computeSla(policy, t as unknown as SlaTicketInput, now);
         if (!sla) continue;
         // The ACTIVE target: first-response until answered, then resolution.
         const target = (t.first_response_at ? sla.resolution : sla.firstResponse);

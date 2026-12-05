@@ -29,7 +29,8 @@ export interface SlaPolicyPatch {
   dayEndMin?: number;
 }
 
-export type SlaState = "ok" | "at_risk" | "breached" | "met";
+/** `paused`: the resolution clock stops while the ticket waits on the customer. */
+export type SlaState = "ok" | "at_risk" | "breached" | "met" | "paused";
 export interface SlaTarget {
   dueAt: string;
   metAt: string | null;

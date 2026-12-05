@@ -90,6 +90,7 @@
     "test:model-jobs": "tsx apps/api/test/model-jobs.test.ts",
     "test:translation-flow": "tsx apps/api/test/translation-flow.test.ts",
     "test:automated-email": "tsx apps/api/test/automated-email.test.ts",
+    "test:sla": "tsx apps/api/test/sla.test.ts",
     "test:docs-search": "tsx apps/api/test/docs-search.test.ts",
     "test:db-connection": "tsx apps/api/test/db-connection.test.ts",
     "test:channels": "tsx apps/api/test/channels.test.ts",

@@ -1,5 +1,6 @@
 import { withTenant, relayPool } from "@repo/db";
 import type { PoolClient } from "pg";
+import { SLA_PAUSES_SQL, SLA_PAUSE_ROWS_SQL } from "./sla-sql.js";
 
 export type View = "my" | "unassigned" | "needs_reply" | "approval" | "closed" | "all" | "spam" | "outbound";
 
@@ -35,6 +36,8 @@ export interface TicketRow {
   spam_reason: string | null;
   /** First agent reply time (min agent-message created_at) — drives first-response SLA. */
   first_response_at: string | null;
+  /** The ticket's waits on the customer, which computeSla reads. The ticket routes drop it from their replies. */
+  sla_pauses?: Array<[string, string | null]> | null;
   /** Tenant-defined ticket type (taxonomy), or null. Name/color hydrated from ticket_types. */
   type_id: string | null;
   type_name: string | null;
@@ -77,6 +80,7 @@ const TICKET_COLS = `t.id, t.subject, t.status, t.channel_type, t.external_chann
               (SELECT min(m.created_at) FROM messages m
                  WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
                    AND m.author_type = 'agent') AS first_response_at,
+              ${SLA_PAUSES_SQL} AS sla_pauses,
               t.type_id,
               (SELECT tt.name FROM ticket_types tt
                  WHERE tt.tenant_id = t.tenant_id AND tt.id = t.type_id) AS type_name,
@@ -245,11 +249,22 @@ const TICKET_SORT_FIELDS = new Set(["updated_at", "created_at", "priority"]);
 // closed, so those sink to the end (NULLS LAST). This mirrors computeSla's calendar branch; when
 // business hours are on the exact badge still comes from computeSla (JS), but the ORDER stays
 // faithful because addBusinessMinutes is monotonic in created_at — same-target tickets keep order.
+// The resolution due time moves by each wait on the customer that starts before it, and a ticket that waits on the customer now has none.
+// A wait counts only if every wait before it counts too, so a wait that starts after a missed target leaves the ticket breached.
 const SLA_DUE_EXPR = `CASE WHEN sp.enabled AND t.status = 'open' AND t.spam_at IS NULL THEN
-    t.created_at + (CASE WHEN (SELECT min(m.created_at) FROM messages m
-                               WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
-                                 AND m.author_type = 'agent') IS NULL
-                        THEN sp.first_response_mins ELSE sp.resolution_mins END) * interval '1 minute'
+    CASE WHEN (SELECT min(m.created_at) FROM messages m
+                WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
+                  AND m.author_type = 'agent') IS NULL
+         THEN t.created_at + sp.first_response_mins * interval '1 minute'
+         ELSE (SELECT CASE WHEN bool_or(w.until IS NULL) THEN NULL
+                           ELSE t.created_at + sp.resolution_mins * interval '1 minute' + COALESCE(sum(w.until - w.at), interval '0') END
+                 FROM (SELECT q.at, q.until,
+                              bool_and(q.at < t.created_at + sp.resolution_mins * interval '1 minute' + q.before) OVER (ORDER BY q.at) AS counts
+                         FROM (SELECT p.at, p.until,
+                                      COALESCE(sum(p.until - p.at) OVER (ORDER BY p.at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), interval '0') AS before
+                                 FROM (${SLA_PAUSE_ROWS_SQL}) p) q) w
+                WHERE w.counts)
+    END
   END`;
 
 /** Paginated ticket query for the tickets table. Every filter is a parameterised AND-clause;

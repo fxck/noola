@@ -90,7 +90,7 @@ export function SettingsSlaPage() {
     <SettingsPage
       active="sla"
       title="SLA policy"
-      description="Set first-response and resolution targets, measured from when a ticket is opened."
+      description="Set first-response and resolution targets, measured from when a ticket is opened. The resolution clock pauses while a ticket waits on the customer."
       status={status}
       onRetry={load}
       errorTitle="Couldn't load your SLA policy"

@@ -1,4 +1,4 @@
-import { Clock, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Clock, AlertTriangle, CheckCircle2, PauseCircle } from "lucide-react";
 import type { TicketSla, SlaTarget } from "@/lib/sla";
 import { cn } from "@/lib/utils";
 
@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 // resolution): a breach reads red, at-risk amber, otherwise a quiet countdown/met.
 
 function rank(s: SlaTarget): number {
-  return s.state === "breached" ? 3 : s.state === "at_risk" ? 2 : s.state === "ok" ? 1 : 0;
+  return s.state === "breached" ? 3 : s.state === "at_risk" ? 2 : s.state === "ok" ? 1 : s.state === "paused" ? 0.5 : 0;
 }
 
 function untilLabel(dueAt: string): string {
@@ -61,6 +61,17 @@ export function SlaBadge({
   }
 
   const title = `First response ${sla.firstResponse.state}, resolution ${sla.resolution.state}`;
+
+  if (worst.state === "paused") {
+    return (
+      <span
+        className={cn("inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground", className)}
+        title="Waiting on the customer, so the resolution clock is paused"
+      >
+        <PauseCircle className="size-3.5" /> SLA paused
+      </span>
+    );
+  }
 
   // Quiet-by-default: far-from-due is a bare muted countdown (no pill chrome), so a
   // healthy queue reads calm; only at-risk (amber) and breached (red) earn a real pill.
