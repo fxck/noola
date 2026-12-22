@@ -186,7 +186,15 @@ export function buildOpenApiSpec(serverUrl?: string) {
               type: "array", maxItems: 2000,
               items: {
                 type: "object", required: ["external_id"],
-                properties: { external_id: { type: "string" }, role: { type: "string" }, joined_at: { type: "string", format: "date-time" } },
+                properties: {
+                  external_id: { type: "string" },
+                  role: { type: "string" },
+                  permissions: {
+                    type: "array", maxItems: 20, nullable: true, items: { type: "string", maxLength: 60 },
+                    description: "What the person may do in the client, e.g. `view_finances`. It replaces the stored list, null or omitted leaves it unchanged.",
+                  },
+                  joined_at: { type: "string", format: "date-time" },
+                },
               },
             },
             projects: {

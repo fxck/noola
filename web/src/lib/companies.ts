@@ -122,6 +122,22 @@ export function formatMoney(amount: number | null, currency: string | null): str
   }
 }
 
+/** A member's role in a Zerops client, as the sync sends it. */
+export const CLIENT_ROLE_LABEL: Record<string, string> = {
+  owner: "Owner",
+  admin: "Admin",
+  basic_user: "Basic user",
+  read_only: "Read only",
+  no_access: "No access",
+};
+
+/** What a member may do in a Zerops client, as the sync sends it. */
+export const CLIENT_ACCESS_LABEL: Record<string, string> = {
+  edit_finances: "Edit finances",
+  view_finances: "View finances",
+  create_projects: "Create projects",
+};
+
 export const COMPANY_ACCOUNT_STATUS_LABEL: Record<Company["account_status"], string> = {
   customer: "Client",
   banned: "Banned client",

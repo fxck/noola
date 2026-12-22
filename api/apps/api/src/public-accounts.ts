@@ -42,7 +42,7 @@ export interface PublicCompany {
   marketing_source: string | null;
   synced_at: string | null;
   sync_removed_at: string | null;
-  members: { external_id: string | null; email: string | null; name: string; role: string; source: string }[];
+  members: { external_id: string | null; email: string | null; name: string; role: string; permissions: string[]; source: string }[];
   projects: {
     external_id: string;
     name: string;
@@ -71,7 +71,7 @@ async function readCompany(c: PoolClient, id: string): Promise<PublicCompany> {
     [id],
   )).rows[0];
   const members = await c.query(
-    `SELECT ct.external_id, ct.email, ct.name, cc.role, cc.source
+    `SELECT ct.external_id, ct.email, ct.name, cc.role, cc.permissions, cc.source
        FROM contact_companies cc JOIN contacts ct ON ct.tenant_id = cc.tenant_id AND ct.id = cc.contact_id
       WHERE cc.company_id = $1 ORDER BY ct.name, ct.external_id`,
     [id],
@@ -98,7 +98,7 @@ async function readCompany(c: PoolClient, id: string): Promise<PublicCompany> {
     marketing_source: co.marketing_source ?? null,
     synced_at: iso(co.synced_at),
     sync_removed_at: iso(co.sync_removed_at),
-    members: members.rows.map((m) => ({ external_id: m.external_id, email: m.email, name: m.name, role: m.role, source: m.source })),
+    members: members.rows.map((m) => ({ external_id: m.external_id, email: m.email, name: m.name, role: m.role, permissions: m.permissions ?? [], source: m.source })),
     projects: projects.rows.map((p) => ({
       external_id: p.external_id, name: p.name, status: p.status, avg_monthly_spend: num(p.avg_monthly_spend), services: p.services,
     })),
@@ -156,8 +156,10 @@ async function syncCompany(c: PoolClient, input: PublicCompanyInput, aliases: Ma
 
   let unknown: string[] = [];
   if (input.members) {
-    const byExt = new Map<string, { role: string; joinedAt: string | null }>(); // external_id → membership (last one wins)
-    for (const m of input.members) byExt.set(m.external_id, { role: m.role ?? "", joinedAt: m.joined_at ?? null });
+    const byExt = new Map<string, { role: string; permissions: string[] | null; joinedAt: string | null }>(); // external_id → membership (last one wins)
+    for (const m of input.members) {
+      byExt.set(m.external_id, { role: m.role ?? "", permissions: m.permissions ? [...new Set(m.permissions.map((x) => x.trim().toLowerCase()).filter(Boolean))] : null, joinedAt: m.joined_at ?? null });
+    }
     const ids = [...byExt.keys()];
     const found = ids.length
       ? ((await c.query(`SELECT id, external_id FROM contacts WHERE external_id = ANY($1::text[])`, [ids])).rows as { id: string; external_id: string }[])
@@ -169,11 +171,12 @@ async function syncCompany(c: PoolClient, input: PublicCompanyInput, aliases: Ma
     for (const r of found) {
       const member = byExt.get(r.external_id);
       await c.query(
-        `INSERT INTO contact_companies (tenant_id, contact_id, company_id, is_primary, role, source, joined_at)
-         VALUES (current_tenant(), $1, $2, false, $3, 'sync', $4)
+        `INSERT INTO contact_companies (tenant_id, contact_id, company_id, is_primary, role, source, joined_at, permissions)
+         VALUES (current_tenant(), $1, $2, false, $3, 'sync', $4, COALESCE($5::text[], '{}'))
          ON CONFLICT (tenant_id, contact_id, company_id) DO UPDATE
-           SET role = EXCLUDED.role, source = 'sync', joined_at = COALESCE(EXCLUDED.joined_at, contact_companies.joined_at)`,
-        [r.id, id, member?.role ?? "", member?.joinedAt ?? null],
+           SET role = EXCLUDED.role, source = 'sync', joined_at = COALESCE(EXCLUDED.joined_at, contact_companies.joined_at),
+               permissions = COALESCE($5::text[], contact_companies.permissions)`,
+        [r.id, id, member?.role ?? "", member?.joinedAt ?? null, member?.permissions ?? null],
       );
       touched.add(r.id);
     }

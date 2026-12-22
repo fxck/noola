@@ -1728,6 +1728,8 @@ export const PublicCompanyMemberInput = z.object({
   /** The person's external_id — the contact must already be synced (contacts/upsert first). */
   external_id: z.string().trim().min(1).max(200),
   role: z.string().trim().max(60).optional(),
+  /** What the person may do in the client, e.g. "view_finances". It replaces the stored list, null or omitted leaves it unchanged. */
+  permissions: z.array(z.string().trim().toLowerCase().min(1).max(60)).max(20).nullable().optional(),
   /** When the person joined the company. The oldest membership becomes the person's primary company. */
   joined_at: z.string().datetime({ offset: true }).optional(),
 });
