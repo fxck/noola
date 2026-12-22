@@ -15,6 +15,42 @@ export interface AccountHealth {
   lastActivity: string | null;
 }
 
+/** `lapsed` = the client has topped up before, but hasn't topped up or used paid credit in the last 3 months. */
+export type PaymentStatus = "never_paid" | "paying" | "lapsed";
+
+export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
+  never_paid: "Never paid",
+  paying: "Paying",
+  lapsed: "Lapsed",
+};
+
+/** Balances can be negative. */
+export interface AccountBilling {
+  first_top_up_at: string | null;
+  last_top_up_at: string | null;
+  top_up_count: number;
+  /** Without promo credit. */
+  total_top_up: number | null;
+  last_spend_at: string | null;
+  auto_top_up: boolean | null;
+  credit: number | null;
+  promo_credit: number | null;
+}
+
+/** What a contact carries about each synced company it belongs to. */
+export interface CompanyAccount {
+  status: "customer" | "banned" | "former";
+  registered_at: string | null;
+  marketing_source: string | null;
+  avg_monthly_spend: number | null;
+  currency: string | null;
+  /** Null when unknown, same as `billing`. */
+  payment_status: PaymentStatus | null;
+  billing: AccountBilling | null;
+  project_count: number;
+  service_count: number;
+}
+
 export interface Company {
   id: string;
   name: string;
@@ -27,10 +63,16 @@ export interface Company {
   /** Average monthly spend from the account sync; null when unknown. */
   avg_monthly_spend: number | null;
   currency: string | null;
-  /** customer = synced from your system and live; former = removed there; other = never synced. */
-  account_status: "customer" | "former" | "other";
+  /** customer = synced from your system and live; banned = banned there; former = removed there; other = never synced. */
+  account_status: "customer" | "banned" | "former" | "other";
   synced_at: string | null;
   sync_removed_at: string | null;
+  /** Signup in your system. `created_at` is when Noola first saw the company. */
+  registered_at: string | null;
+  marketing_source: string | null;
+  /** Null when unknown, same as `billing`. */
+  payment_status: PaymentStatus | null;
+  billing: AccountBilling | null;
   contactCount: number;
   health: AccountHealth;
   created_at: string;
@@ -53,9 +95,10 @@ export interface CompanyProject {
 }
 
 /** Format a spend amount in the account's currency; a plain number when the currency is unknown
- *  (e.g. a sum across accounts). */
+ *  (e.g. a sum across accounts). Below 10 it shows cents, because most spending clients spend less than 1 a month. */
 export function formatSpend(amount: number | null, currency: string | null): string {
   if (amount == null) return "—";
+  if (Math.abs(amount) < 10) return formatMoney(amount, currency);
   if (!currency) return amount.toLocaleString(undefined, { maximumFractionDigits: 0 });
   try {
     return new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
@@ -63,6 +106,28 @@ export function formatSpend(amount: number | null, currency: string | null): str
     return amount.toLocaleString();
   }
 }
+
+/** Format a balance or a payment to the cent. A whole amount has no decimals. */
+export function formatMoney(amount: number | null, currency: string | null): string {
+  if (amount == null) return "—";
+  // -0 + 0 is 0. Without it, a tiny negative amount shows as "-$0".
+  const rounded = Math.round(amount * 100) / 100 + 0;
+  const digits = Number.isInteger(rounded) ? 0 : 2;
+  const precision = { minimumFractionDigits: digits, maximumFractionDigits: digits };
+  if (!currency) return rounded.toLocaleString(undefined, precision);
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency, ...precision }).format(rounded);
+  } catch {
+    return rounded.toLocaleString(undefined, precision);
+  }
+}
+
+export const COMPANY_ACCOUNT_STATUS_LABEL: Record<Company["account_status"], string> = {
+  customer: "Client",
+  banned: "Banned client",
+  former: "Former client",
+  other: "Not synced",
+};
 
 export interface CompanyInput {
   name?: string;

@@ -289,13 +289,12 @@ export function mdFromBlocks(blocks: BroadcastBlock[]): string {
   return parts.filter(Boolean).join("\n\n");
 }
 
-/** Marketing suppression: broadcast resolution/preview NEVER counts an unsubscribed contact,
- *  on any channel — an opt-out is an opt-out. Composed onto the segment clauses here (the
- *  broadcast-only concern) rather than in buildContactWhere (the directory still lists everyone). */
-function suppressedWhere(clauses: string[]): string {
-  return clauses.length
-    ? `WHERE ${clauses.join(" AND ")} AND unsubscribed_at IS NULL`
-    : "WHERE unsubscribed_at IS NULL";
+/** The people a segment may reach, on any channel: nobody who opted out, is banned or is hidden as spam.
+ *  Former users only when the segment asks for them. The directory still lists everyone, so this
+ *  belongs to broadcasts. The params are the same as for the plain segment. */
+function sendableWhere(filters: ListFilters): { whereSql: string; params: unknown[] } {
+  const { clauses, params } = buildContactWhere({ ...filters, skipFormer: true });
+  return { whereSql: `WHERE ${[...clauses, "unsubscribed_at IS NULL", "banned_at IS NULL", "spam_at IS NULL"].join(" AND ")}`, params };
 }
 
 // Address-level deliverability suppression (0109): a hard-bounced or spam-complained address is
@@ -327,26 +326,26 @@ export async function previewSegment(
   segment: Record<string, unknown> | null | undefined,
   topicId?: string | null,
 ): Promise<{ total: number; reachable: Record<string, number> }> {
-  const { clauses, params } = buildContactWhere(segmentFilters(segment));
+  const filters = segmentFilters(segment);
+  const { clauses, params } = buildContactWhere(filters);
   const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const sendable = sendableWhere(filters);
   const topicSql = topicExclusion(topicId);
   return withTenant(tenantId, async (c) => {
     // `total` counts the raw segment match; the reachable counts additionally require a
     // deliverable handle AND an active subscription (global + topic + address), so the composer's
     // per-channel numbers are the true send-time audience.
     const r = await c.query(
-      `SELECT count(*)::int AS total,
-              count(DISTINCT lower(email)) FILTER (
-                WHERE email IS NOT NULL AND email <> '' AND unsubscribed_at IS NULL AND ${NOT_EMAIL_SUPPRESSED}${topicSql}
-              )::int AS with_email
-         FROM contacts ${whereSql}`,
+      `SELECT (SELECT count(*)::int FROM contacts ${whereSql}) AS total,
+              (SELECT count(DISTINCT lower(email))::int FROM contacts ${sendable.whereSql}
+                  AND email IS NOT NULL AND email <> '' AND ${NOT_EMAIL_SUPPRESSED}${topicSql}) AS with_email`,
       params,
     );
     // Filter contacts in a subquery so the segment clauses keep binding bare contacts
     // columns (no alias ambiguity against contact_identities' created_at etc.).
     const byChannel = await c.query(
       `SELECT ci.channel_type, count(DISTINCT lower(ci.external_id))::int AS n
-         FROM (SELECT id FROM contacts ${suppressedWhere(clauses)}${topicSql}) mc
+         FROM (SELECT id FROM contacts ${sendable.whereSql}${topicSql}) mc
          JOIN contact_identities ci ON ci.contact_id = mc.id
         GROUP BY ci.channel_type`,
       params,
@@ -383,10 +382,10 @@ async function resolveRecipients(
   segment: Record<string, unknown> | null | undefined,
   topicId?: string | null,
 ): Promise<ResolvedRecipient[]> {
-  const { clauses, params } = buildContactWhere(segmentFilters(segment));
+  const { whereSql: sendable, params } = sendableWhere(segmentFilters(segment));
   const topicSql = topicExclusion(topicId);
   if (channel === "email") {
-    const whereSql = `${suppressedWhere(clauses)} AND email IS NOT NULL AND email <> '' AND ${NOT_EMAIL_SUPPRESSED}${topicSql}`;
+    const whereSql = `${sendable} AND email IS NOT NULL AND email <> '' AND ${NOT_EMAIL_SUPPRESSED}${topicSql}`;
     const r = await c.query(
       `SELECT DISTINCT ON (lower(email)) id, email AS handle, name, email, company, attributes
          FROM contacts ${whereSql}
@@ -401,7 +400,7 @@ async function resolveRecipients(
     `SELECT DISTINCT ON (lower(ci.external_id)) mc.id, ci.external_id AS handle,
             mc.name, mc.email, mc.company, mc.attributes
        FROM (SELECT id, updated_at, name, email, company, attributes
-               FROM contacts ${suppressedWhere(clauses)}${topicSql}) mc
+               FROM contacts ${sendable}${topicSql}) mc
        JOIN contact_identities ci ON ci.contact_id = mc.id AND ci.channel_type = $${params.length + 1}
       ORDER BY lower(ci.external_id), mc.updated_at DESC
       LIMIT $${params.length + 2}`,
@@ -432,11 +431,11 @@ export async function previewRecipients(
 ): Promise<{ total: number; reachable: number; recipients: RecipientPreviewRow[]; truncated: boolean }> {
   const cap = Math.min(Math.max(1, Math.floor(limit) || 200), 1000);
   const counts = await previewSegment(tenantId, segment, topicId); // true total + per-channel reachable
-  const { clauses, params } = buildContactWhere(segmentFilters(segment));
+  const { whereSql: sendable, params } = sendableWhere(segmentFilters(segment));
   const topicSql = topicExclusion(topicId);
   const rows = await withTenant(tenantId, async (c) => {
     if (channel === "email") {
-      const whereSql = `${suppressedWhere(clauses)} AND email IS NOT NULL AND email <> '' AND ${NOT_EMAIL_SUPPRESSED}${topicSql}`;
+      const whereSql = `${sendable} AND email IS NOT NULL AND email <> '' AND ${NOT_EMAIL_SUPPRESSED}${topicSql}`;
       const r = await c.query(
         `SELECT DISTINCT ON (lower(email)) name, email AS handle, company
            FROM contacts ${whereSql}
@@ -448,7 +447,7 @@ export async function previewRecipients(
     }
     const r = await c.query(
       `SELECT DISTINCT ON (lower(ci.external_id)) mc.name, ci.external_id AS handle, mc.company
-         FROM (SELECT id, updated_at, name, company FROM contacts ${suppressedWhere(clauses)}${topicSql}) mc
+         FROM (SELECT id, updated_at, name, company FROM contacts ${sendable}${topicSql}) mc
          JOIN contact_identities ci ON ci.contact_id = mc.id AND ci.channel_type = $${params.length + 1}
         ORDER BY lower(ci.external_id), mc.updated_at DESC
         LIMIT $${params.length + 2}`,

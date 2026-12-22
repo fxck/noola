@@ -35,8 +35,9 @@ CREATE INDEX IF NOT EXISTS contacts_company_id_idx ON contacts (tenant_id, compa
 INSERT INTO companies (tenant_id, name)
 SELECT DISTINCT ON (tenant_id, lower(company)) tenant_id, company
   FROM contacts
- WHERE company <> ''
--- Untargeted: companies_name_uq is partial since 0121 (id-less companies only), and this file re-runs.
+ WHERE company <> '' AND company_id IS NULL
+   -- companies_name_uq doesn't cover companies with an external_id, so a match on any company needs its own check.
+   AND NOT EXISTS (SELECT 1 FROM companies co WHERE co.tenant_id = contacts.tenant_id AND lower(co.name) = lower(contacts.company))
 ON CONFLICT DO NOTHING;
 
 UPDATE contacts c
@@ -45,7 +46,9 @@ UPDATE contacts c
  WHERE c.tenant_id = co.tenant_id
    AND c.company <> ''
    AND lower(c.company) = lower(co.name)
-   AND c.company_id IS NULL;
+   AND c.company_id IS NULL
+   -- Several companies can share a name since 0121. A guess would put the contact under the wrong client.
+   AND NOT EXISTS (SELECT 1 FROM companies o WHERE o.tenant_id = co.tenant_id AND lower(o.name) = lower(co.name) AND o.id <> co.id);
 
 -- ── Feature requests + ticket evidence ───────────────────────────────────────
 CREATE TABLE IF NOT EXISTS feature_requests (

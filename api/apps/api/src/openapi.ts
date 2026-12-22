@@ -93,8 +93,11 @@ export function buildOpenApiSpec(serverUrl?: string) {
           required: ["external_id"],
           description:
             "Matched by `external_id` (your stable id). With no id match, a contact holding `email` and no " +
-            "external_id yet gets the id attached (matched_by = email). An email held by a contact with a " +
-            "different external_id is a conflict. Omitted fields stay unchanged.",
+            "external_id yet gets the id attached (matched_by = email). The same happens to a contact with a different " +
+            "external_id that was never synced or was removed, if `email_verified` is true, with the warning " +
+            "`external_id_replaced`. With `email_verified` false only the address and its opt-outs move, with the old " +
+            "conversations following once a later upsert sends `email_verified` true, " +
+            "with the warning `email_moved`. Any other email held by a contact with an external_id is a conflict. Omitted fields stay unchanged.",
           properties: {
             external_id: { type: "string", minLength: 1, maxLength: 200 },
             email: { type: "string", format: "email", maxLength: 320 },
@@ -105,6 +108,10 @@ export function buildOpenApiSpec(serverUrl?: string) {
                 "Marketing consent. false opts out. true re-subscribes only an opt-out made via the API; " +
                 "otherwise the row gets the `resubscribe_blocked` warning (use /contacts/subscription with force).",
             },
+            registered_at: { type: "string", format: "date-time", description: "Signup in your system." },
+            email_verified: { type: "boolean" },
+            signup_app: { type: "string", maxLength: 60, description: "The app that the person signed up from." },
+            status: { type: "string", enum: ["active", "banned"], description: "A banned person never gets a broadcast." },
           },
         },
         Contact: {
@@ -118,13 +125,31 @@ export function buildOpenApiSpec(serverUrl?: string) {
             unsubscribed_at: { type: "string", format: "date-time", nullable: true },
             unsubscribed_source: { type: "string", enum: ["api", "contact", "agent", "import"], nullable: true },
             account_status: {
-              type: "string", enum: ["customer", "user", "former", "lead"],
-              description: "customer = synced member of a live synced company; user = synced, no live company; former = removed in your system; lead = never synced.",
+              type: "string", enum: ["banned", "customer", "user", "former", "lead"],
+              description: "banned = banned in your system; customer = synced member of a live synced company; user = synced, no live company; former = removed in your system; lead = never synced.",
             },
             synced_at: { type: "string", format: "date-time", nullable: true },
             sync_removed_at: { type: "string", format: "date-time", nullable: true },
+            registered_at: { type: "string", format: "date-time", nullable: true },
+            email_verified: { type: "boolean", nullable: true },
+            signup_app: { type: "string", nullable: true },
             created_at: { type: "string", format: "date-time" },
             updated_at: { type: "string", format: "date-time" },
+          },
+        },
+        Billing: {
+          type: "object",
+          required: ["top_up_count"],
+          description: "What the client has paid. It replaces the stored billing as a whole. last_top_up_at is required when top_up_count isn't 0.",
+          properties: {
+            first_top_up_at: { type: "string", format: "date-time", nullable: true },
+            last_top_up_at: { type: "string", format: "date-time", nullable: true },
+            top_up_count: { type: "integer", minimum: 0, description: "Paid top-ups. Zero means that the client never paid." },
+            total_top_up: { type: "number", minimum: 0, description: "Paid top-ups in total, without promo credit." },
+            last_spend_at: { type: "string", format: "date-time", nullable: true, description: "When the client last used paid credit." },
+            auto_top_up: { type: "boolean", nullable: true },
+            credit: { type: "number", nullable: true, description: "Current balance, can be negative." },
+            promo_credit: { type: "number", nullable: true },
           },
         },
         ExternalIdRequest: {
@@ -153,6 +178,10 @@ export function buildOpenApiSpec(serverUrl?: string) {
             name: { type: "string", maxLength: 300 },
             avg_monthly_spend: { type: "number", minimum: 0, nullable: true },
             currency: { type: "string", minLength: 3, maxLength: 3 },
+            billing: { $ref: "#/components/schemas/Billing" },
+            registered_at: { type: "string", format: "date-time", description: "Signup in your system." },
+            marketing_source: { type: "string", maxLength: 300 },
+            status: { type: "string", enum: ["active", "banned"], description: "Send a banned client with this status. Removing it would drop its projects." },
             members: {
               type: "array", maxItems: 2000,
               items: {
@@ -181,7 +210,14 @@ export function buildOpenApiSpec(serverUrl?: string) {
             name: { type: "string" },
             avg_monthly_spend: { type: "number", nullable: true },
             currency: { type: "string", nullable: true },
-            account_status: { type: "string", enum: ["customer", "former", "other"] },
+            account_status: { type: "string", enum: ["customer", "banned", "former", "other"] },
+            payment_status: {
+              type: "string", enum: ["never_paid", "paying", "lapsed"], nullable: true,
+              description: "paying = a top-up or paid spend in the last 3 months; null until billing is sent.",
+            },
+            billing: { allOf: [{ $ref: "#/components/schemas/Billing" }], nullable: true },
+            registered_at: { type: "string", format: "date-time", nullable: true },
+            marketing_source: { type: "string", nullable: true },
             synced_at: { type: "string", format: "date-time", nullable: true },
             sync_removed_at: { type: "string", format: "date-time", nullable: true },
             members: { type: "array", items: { type: "object" } },
@@ -194,7 +230,7 @@ export function buildOpenApiSpec(serverUrl?: string) {
             contact: { $ref: "#/components/schemas/Contact" },
             created: { type: "boolean" },
             matched_by: { type: "string", enum: ["external_id", "email"], nullable: true },
-            warnings: { type: "array", items: { type: "string", enum: ["resubscribe_blocked"] } },
+            warnings: { type: "array", items: { type: "string", enum: ["resubscribe_blocked", "lead_merged", "external_id_replaced", "email_moved"] } },
           },
         },
         ContactConflict: {
@@ -346,7 +382,7 @@ export function buildOpenApiSpec(serverUrl?: string) {
                       status: { type: "string", enum: ["created", "updated", "conflict", "invalid"] },
                       contact_id: { type: "string", format: "uuid" },
                       matched_by: { type: "string", enum: ["external_id", "email"], nullable: true },
-                      warnings: { type: "array", items: { type: "string", enum: ["resubscribe_blocked"] } },
+                      warnings: { type: "array", items: { type: "string", enum: ["resubscribe_blocked", "lead_merged", "external_id_replaced", "email_moved"] } },
                       error: { description: "Conflict message or validation detail" },
                       conflict: { $ref: "#/components/schemas/ContactConflict/properties/conflict" },
                     },

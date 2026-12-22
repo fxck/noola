@@ -56,6 +56,8 @@ export interface Ticket {
   /** Derived server-side: the contact was seen within the 3-min online window — drives the inbox
    *  presence dot (matches the contacts list/detail). */
   contact_online?: boolean | null;
+  /** The contact is banned in your system (account sync). */
+  contact_banned?: boolean;
   /** The contact's PRIMARY company (account) — row/rail context. Optional (older api). */
   company_id?: string | null;
   company_name?: string | null;

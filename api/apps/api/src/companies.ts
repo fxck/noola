@@ -1,5 +1,9 @@
 import { withTenant } from "@repo/db";
 import type { PoolClient } from "pg";
+import {
+  accountPredicate, billingJsonSql, companyAccountStatusSql, isAccountField, paymentStatusSql,
+  type AccountStatus, type CompanyBilling, type PaymentStatus,
+} from "./account-fields.js";
 
 // Companies (account records) — first-class accounts, one step up from a contact's free-text company.
 // A company rolls up its contacts + their email-channel tickets into a health signal. Tickets link to
@@ -21,19 +25,17 @@ export interface Company {
   /** Account-sync provenance (0121): last written by the sync API / removed in the system of record. */
   synced_at: string | null;
   sync_removed_at: string | null;
-  /** Derived: 'customer' = synced and live, 'former' = removed in the system of record, 'other' =
-   *  never synced (created by hand, CSV, or a lead's free-text company). */
+  /** Derived: 'customer' = synced and live, 'banned' = banned in the system of record, 'former' = removed there,
+   *  'other' = never synced (created by hand, CSV, or a lead's free-text company). */
   account_status: AccountStatus;
+  /** Null while the system of record hasn't sent any billing. */
+  payment_status: PaymentStatus | null;
+  billing: CompanyBilling | null;
+  /** Signup in the system of record. */
+  registered_at: string | null;
+  marketing_source: string | null;
   created_at: string;
   updated_at: string;
-}
-
-export type AccountStatus = "customer" | "former" | "other";
-
-/** SQL for a company's account_status over a `companies` row aliased `alias`. */
-export function companyAccountStatusSql(alias: string): string {
-  return `CASE WHEN ${alias}.synced_at IS NULL THEN 'other'
-               WHEN ${alias}.sync_removed_at IS NOT NULL THEN 'former' ELSE 'customer' END`;
 }
 
 export type HealthBand = "healthy" | "at_risk" | "critical";
@@ -53,7 +55,15 @@ export interface CompanyRow extends Company {
   health: AccountHealth;
 }
 
-const COLS = "id, name, external_id, domain, plan, attributes, avg_monthly_spend, currency, synced_at, sync_removed_at, created_at, updated_at";
+const COLUMNS = [
+  "id", "name", "external_id", "domain", "plan", "attributes", "avg_monthly_spend", "currency", "synced_at", "sync_removed_at",
+  "first_top_up_at", "last_top_up_at", "top_up_count", "total_top_up", "last_spend_at", "auto_top_up", "credit", "promo_credit",
+  "registered_at", "marketing_source", "created_at", "updated_at",
+];
+/** What mapCompany reads, from a companies row aliased `alias`. */
+const companyCols = (alias: string): string =>
+  `${COLUMNS.map((c) => `${alias}.${c}`).join(", ")}, ${companyAccountStatusSql(alias)} AS account_status,
+   ${paymentStatusSql(alias)} AS payment_status, ${billingJsonSql(alias)} AS billing`;
 
 /**
  * Deterministic, explainable account health. Starts at 100 and deducts for the signals that predict
@@ -130,13 +140,17 @@ const mapCompany = (r: Record<string, unknown>): Company => ({
   currency: (r.currency as string | null) ?? null,
   synced_at: isoOrNull(r.synced_at),
   sync_removed_at: isoOrNull(r.sync_removed_at),
-  account_status: !r.synced_at ? "other" : r.sync_removed_at ? "former" : "customer",
+  account_status: r.account_status as AccountStatus,
+  payment_status: (r.payment_status as PaymentStatus | null) ?? null,
+  billing: (r.billing as CompanyBilling | null) ?? null,
+  registered_at: isoOrNull(r.registered_at),
+  marketing_source: (r.marketing_source as string | null) ?? null,
   created_at: r.created_at instanceof Date ? (r.created_at as Date).toISOString() : String(r.created_at),
   updated_at: r.updated_at instanceof Date ? (r.updated_at as Date).toISOString() : String(r.updated_at),
 });
 
 /** A filter-builder condition — the same {field, op, value} shape the contacts directory uses.
- *  Fields: name / domain / plan (columns) or attr:<key> (the attributes bag). */
+ *  Fields: name / domain / plan / account_status, attr:<key> (the attributes bag), or an account field (account-fields.ts). */
 export interface CompanyFilterCondition {
   field: string;
   op: string;
@@ -168,6 +182,10 @@ const COMPANY_SORT_SQL: Record<string, string> = {
   contacts: "contact_count",
   spend: "avg_monthly_spend",
   created: "created_at",
+  lastTopUp: "last_top_up_at",
+  totalTopUp: "total_top_up",
+  credit: "credit",
+  registered: "registered_at",
   lastActivity: "last_activity",
 };
 
@@ -183,6 +201,11 @@ function bandClause(band?: HealthBand): string | null {
 function compileCompanyCondition(cond: CompanyFilterCondition, clauses: string[], params: unknown[]): void {
   const { field, op } = cond;
   const value = cond.value;
+  if (isAccountField(field)) {
+    const pred = accountPredicate(field, op, value, "base", params);
+    if (pred) clauses.push(pred.negate ? `NOT ${pred.sql}` : pred.sql);
+    return;
+  }
   const needsValue = ["is", "is_not", "contains", "not_contains", "starts_with", "ends_with"].includes(op);
   if (needsValue && (value === undefined || value === "")) return;
   const likeLiteral = (v: string): string => v.replace(/[\\%_]/g, "\\$&");
@@ -192,7 +215,7 @@ function compileCompanyCondition(cond: CompanyFilterCondition, clauses: string[]
   if (field === "name") colExpr = "name";
   else if (field === "domain") colExpr = "domain";
   else if (field === "plan") colExpr = "plan";
-  else if (field === "account_status") colExpr = `(${companyAccountStatusSql("base")})`;
+  else if (field === "account_status") colExpr = "account_status";
   else if (isAttr) {
     const key = field.slice(5).trim();
     if (!key) return;
@@ -256,7 +279,7 @@ function companyBaseCte(q?: string): { cte: string; params: unknown[] } {
   }
   const cte = `${ROLLUP_CTE}
     , base AS (
-      SELECT co.${COLS.split(", ").join(", co.")},
+      SELECT co.tenant_id, ${companyCols("co")},
              (SELECT count(*)::int FROM contact_companies x WHERE x.company_id = co.id) AS contact_count,
              ts.open_tickets, ts.neg_open, ts.total_tickets, ts.last_activity, cs.avg_csat,
              ${HEALTH_SCORE_SQL} AS health_score
@@ -324,7 +347,7 @@ export async function getCompany(tenantId: string, id: string): Promise<CompanyD
   return withTenant(tenantId, async (c) => {
     const cr = await c.query(
       `${ROLLUP_CTE}
-       SELECT co.${COLS.split(", ").join(", co.")},
+       SELECT ${companyCols("co")},
               (SELECT count(*)::int FROM contact_companies x WHERE x.company_id = co.id) AS contact_count,
               ts.open_tickets, ts.neg_open, ts.total_tickets, ts.last_activity, cs.avg_csat
          FROM companies co
@@ -371,7 +394,7 @@ export async function createCompany(tenantId: string, input: { name: string; ext
   return withTenant(tenantId, async (c) => {
     const r = await c.query(
       `INSERT INTO companies (tenant_id, name, external_id, domain, plan, attributes)
-       VALUES (current_tenant(), $1, $2, $3, $4, $5::jsonb) RETURNING ${COLS}`,
+       VALUES (current_tenant(), $1, $2, $3, $4, $5::jsonb) RETURNING ${companyCols("companies")}`,
       [input.name, (input.external_id ?? "").trim() || null, input.domain ?? "", input.plan ?? "", JSON.stringify(input.attributes ?? {})],
     );
     return mapCompany(r.rows[0] as Record<string, unknown>);
@@ -390,7 +413,7 @@ export async function updateCompany(tenantId: string, id: string, patch: { name?
           plan = COALESCE($4, plan),
           attributes = COALESCE($5::jsonb, attributes),
           updated_at = now()
-        WHERE id = $1 RETURNING ${COLS}`,
+        WHERE id = $1 RETURNING ${companyCols("companies")}`,
       [id, patch.name ?? null, patch.domain ?? null, patch.plan ?? null, patch.attributes ? JSON.stringify(patch.attributes) : null, extId !== undefined, extId ?? null],
     );
     if (!r.rowCount) return null;

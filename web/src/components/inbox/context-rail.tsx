@@ -47,6 +47,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { avatarSrc } from "@/lib/avatar-upload";
 import { AssigneePicker } from "@/components/inbox/assignee-picker";
 import { TeamPicker } from "@/components/inbox/team-picker";
+import { ClientSection } from "@/components/inbox/client-section";
 import { Input } from "@/components/ui/input";
 import { FactRow, RailSection } from "@/components/ui/rail";
 import { cn } from "@/lib/utils";
@@ -237,6 +238,11 @@ export function ContextRail({
             )}
           </FactRow>
         )}
+        {t.contact_banned && (
+          <FactRow label="Account">
+            <span className="text-destructive">Banned user</span>
+          </FactRow>
+        )}
         {t.contact_email && (
           <FactRow label="E-mail">
             <a
@@ -382,6 +388,8 @@ export function ContextRail({
 
       {/* ── collapsible sections — open state persists per operator ── */}
       <div className="flex-1">
+        {ticket.contact_id && <ClientSection key={ticket.contact_id} contactId={ticket.contact_id} />}
+
         <RailSection id="attributes" icon={MessageSquareText} title="Conversation attributes" defaultOpen>
           <dl className="flex flex-col">
             <FactRow label={distinctChannels.length > 1 ? "Channels" : "Channel"}>

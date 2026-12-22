@@ -1,14 +1,16 @@
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { appPool, relayPool } from "@repo/db";
-import { createContact, getContact, listContacts, updateContact, upsertContact } from "../src/contacts.js";
+import { createContact, getContact, listContacts, mergeContacts, updateContact, upsertContact } from "../src/contacts.js";
 import { getCompany, listCompanies, bulkUpsertCompanies, ensureCompaniesByName } from "../src/companies.js";
-import { publicUpsertContact, publicRemoveContact, publicSetTopic } from "../src/public-contacts.js";
+import { publicGetContact, publicUpsertContact, publicRemoveContact, publicSetTopic } from "../src/public-contacts.js";
 import {
   parseServiceType, publicSyncCompany, publicSyncCompaniesBulk, publicGetCompany, publicRemoveCompany,
   publicPutTechnologies, technologyOverview,
 } from "../src/public-accounts.js";
-import { createTopic, deleteTopic } from "../src/subscription-topics.js";
-import { previewSegment } from "../src/broadcasts.js";
+import { createTopic, deleteTopic, setTopicOptout } from "../src/subscription-topics.js";
+import { setSubscription } from "../src/unsubscribe.js";
+import { previewRecipients, previewSegment } from "../src/broadcasts.js";
 import { syncZeropsCatalog, disableZeropsCatalog, buildZeropsCatalog, getCatalogState } from "../src/zerops-catalog.js";
 
 // Account sync seam (0121): service-type parsing; company snapshots keyed by external_id only
@@ -23,6 +25,10 @@ let failures = 0;
 function check(name: string, cond: boolean) {
   if (cond) console.log(`  PASS  ${name}`);
   else { failures++; console.error(`  FAIL  ${name}`); }
+}
+
+async function publicGetContactStatus(externalId: string) {
+  return (await publicGetContact(A, externalId))?.account_status;
 }
 
 async function main() {
@@ -267,6 +273,310 @@ async function main() {
     await updateContact(A, contactId, { company_id: idOf("pa-jtie") });
     await join("pa-jold", "admin", "2021-01-01T00:00:00Z");
     check("a company set through the API is a choice that syncs keep", (await primary()) === "pa-jtie");
+  }
+
+  // ---- billing, signup facts and their filters ----
+  {
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const person = (id: string) => publicUpsertContact(A, { external_id: id, email: `${id}@x.example`, name: id });
+    for (const id of ["pa-b-pay", "pa-b-spend", "pa-b-lapsed", "pa-b-never", "pa-b-unknown", "pa-b-two"]) await person(id);
+    const company = (id: string, people: string[], extra: object) =>
+      publicSyncCompany(A, { external_id: id, name: `PA Co ${id}`, members: people.map((p) => ({ external_id: p, role: "owner" })), ...extra });
+    const topUps = { first_top_up_at: ago(400), top_up_count: 3, total_top_up: 150.5, last_spend_at: null, auto_top_up: true, credit: 12.34, promo_credit: 0 };
+    const pay = await company("pa-b-c1", ["pa-b-pay", "pa-b-two"], {
+      billing: { ...topUps, last_top_up_at: ago(10) }, registered_at: "2024-05-01T10:00:00Z", marketing_source: "reddit",
+    });
+    const spend = await company("pa-b-c2", ["pa-b-spend"], { billing: { ...topUps, last_top_up_at: ago(300), last_spend_at: ago(5), credit: -3.5, auto_top_up: false } });
+    const lapsed = await company("pa-b-c3", ["pa-b-lapsed"], { billing: { ...topUps, last_top_up_at: ago(200), last_spend_at: ago(120) } });
+    const never = await company("pa-b-c4", ["pa-b-never", "pa-b-two"], { billing: { ...topUps, first_top_up_at: null, last_top_up_at: null, top_up_count: 0, total_top_up: 0, auto_top_up: null } });
+    const unknown = await company("pa-b-c5", ["pa-b-unknown"], {});
+    check("a recent top-up is paying", pay.company.payment_status === "paying");
+    check("recent paid spend after an old top-up is paying", spend.company.payment_status === "paying");
+    check("an old top-up and old spend is lapsed", lapsed.company.payment_status === "lapsed");
+    check("no top-up is never paid", never.company.payment_status === "never_paid");
+    check("no billing is unknown", unknown.company.payment_status === null && unknown.company.billing === null);
+    check("billing and signup are stored", pay.company.billing?.total_top_up === 150.5 && pay.company.billing.credit === 12.34
+      && pay.company.billing.top_up_count === 3 && pay.company.marketing_source === "reddit" && pay.company.registered_at === "2024-05-01T10:00:00.000Z");
+
+    const kept = await publicSyncCompany(A, { external_id: "pa-b-c1", avg_monthly_spend: 9 });
+    check("omitted billing and signup stay", kept.company.billing?.top_up_count === 3 && kept.company.marketing_source === "reddit" && kept.company.registered_at !== null);
+    const replaced = await publicSyncCompany(A, { external_id: "pa-b-c3", billing: { ...topUps, last_top_up_at: ago(200), auto_top_up: null, credit: null } });
+    check("billing is replaced as a whole", replaced.company.billing?.last_spend_at === null && replaced.company.billing.auto_top_up === null && replaced.company.billing.credit === null);
+    const bad = await publicSyncCompaniesBulk(A, [{ external_id: "pa-b-c1", billing: { top_up_count: -1 } }]);
+    check("a negative top-up count is rejected", bad.invalid === 1);
+    const contradictory = await publicSyncCompaniesBulk(A, [{ external_id: "pa-b-c1", billing: { top_up_count: 3 } }, { external_id: "pa-b-c1", billing: { top_up_count: 0, last_top_up_at: ago(1) } }]);
+    check("top-ups without a last date, or a date without top-ups, are rejected", contradictory.invalid === 2);
+
+    const people = async (field: string, op: string, value?: string) =>
+      (await listContacts(A, { q: "pa-b-", conditions: [{ field, op, value } as never], limit: 200 })).contacts.map((c) => c.external_id!.slice(5)).sort().join();
+    check("filter payment is paying", (await people("company.payment_status", "is", "paying")) === "pay,spend,two");
+    check("filter payment is never paid", (await people("company.payment_status", "is", "never_paid")) === "never,two");
+    check("filter payment is not paying skips payers and unknowns", (await people("company.payment_status", "is_not", "paying")) === "lapsed,never");
+    check("filter last top-up after a date", (await people("company.last_top_up_at", "after", ago(30))) === "pay,two");
+    check("filter last top-up before a date", (await people("company.last_top_up_at", "before", ago(250))) === "spend");
+    check("a malformed date or number matches nobody", (await people("company.last_top_up_at", "after", "soon")) === ""
+      && (await people("company.last_top_up_at", "after", "5")) === "" && (await people("company.credit", "gt", "1,000")) === "");
+    check("a number without a leading zero works", (await people("company.credit", "gt", ".5")) === "never,pay,two");
+    check("an unknown payment status matches nobody", (await people("company.payment_status", "is_not", "paid")) === "" && (await people("company.payment_status", "is", "paid")) === "");
+    await createContact(A, { email: "pa-b-lead@x.example", name: "Lead", external_id: "pa-b-lead" });
+    check("a person without a client doesn't match a negated client filter", !(await people("company.payment_status", "is_not", "paying")).includes("lead")
+      && !(await people("company.marketing_source", "is_not", "reddit")).includes("lead"));
+    check("a day that doesn't exist doesn't fail the query", (await people("company.last_top_up_at", "after", "2020-02-30")) !== "");
+    check("a condition without a value is ignored", (await people("company.credit", "gt", "")).split(",").length === 7);
+    check("filter credit below zero", (await people("company.credit", "lt", "0")) === "spend");
+    check("filter total top-up", (await people("company.total_top_up", "gt", "100")) === "lapsed,pay,spend,two");
+    check("filter auto top-up on", (await people("company.auto_top_up", "exists")) === "pay,two");
+    check("filter auto top-up off", (await people("company.auto_top_up", "not_exists")) === "spend");
+    check("filter marketing source is", (await people("company.marketing_source", "is", "Reddit")) === "pay,two");
+    check("filter marketing source is not", (await people("company.marketing_source", "is_not", "reddit")) === "lapsed,never,spend,unknown");
+    check("the segment preview compiles the payment filter",
+      (await previewSegment(A, { q: "pa-b-", conditions: [{ field: "company.payment_status", op: "is", value: "paying" }] } as never)).total === 3);
+
+    const companies = async (field: string, op: string, value?: string) =>
+      (await listCompanies(A, { q: "PA Co pa-b-", conditions: [{ field, op, value }], sortBy: "name" })).map((c) => c.external_id!.slice(5)).join();
+    check("companies: payment is paying", (await companies("company.payment_status", "is", "paying")) === "c1,c2");
+    check("companies: payment is not paying skips unknowns", (await companies("company.payment_status", "is_not", "paying")) === "c3,c4");
+    check("companies: spend filter", (await companies("company.avg_monthly_spend", "gt", "5")) === "c1");
+    check("companies: project count filter", (await companies("company.project_count", "is", "0")) === "c1,c2,c3,c4,c5");
+    check("companies: marketing source is not", (await companies("company.marketing_source", "is_not", "reddit")) === "c2,c3,c4,c5");
+    const byCredit = await listCompanies(A, { q: "PA Co pa-b-", sortBy: "credit", sortDir: "asc" });
+    check("companies: sort by credit", byCredit[0]?.external_id === "pa-b-c2" && byCredit[0].billing?.credit === -3.5);
+
+    const two = (await listContacts(A, { q: "pa-b-two@" })).contacts[0];
+    const accounts = new Map(two.companies!.map((c) => [c.name, c.account]));
+    check("a contact carries each client's account", accounts.get("PA Co pa-b-c1")?.payment_status === "paying"
+      && accounts.get("PA Co pa-b-c4")?.payment_status === "never_paid" && accounts.get("PA Co pa-b-c1")?.project_count === 0);
+    const hand = (await listContacts(A, { q: "pa-w@" })).contacts[0];
+    check("a company that never synced has no account", hand.companies?.[0]?.account === null);
+
+    const signup = await publicUpsertContact(A, { external_id: "pa-b-pay", registered_at: "2024-05-01T10:00:00+02:00", email_verified: false, signup_app: "MATE" });
+    check("contact signup facts are stored", signup.status === "updated" && signup.contact.registered_at === "2024-05-01T08:00:00.000Z"
+      && signup.contact.email_verified === false && signup.contact.signup_app === "MATE");
+    await publicUpsertContact(A, { external_id: "pa-b-never", email_verified: true });
+    const still = await publicUpsertContact(A, { external_id: "pa-b-pay", name: "pa-b-pay" });
+    check("omitted signup facts stay", still.status === "updated" && still.contact.signup_app === "MATE" && still.contact.email_verified === false);
+    check("filter verified e-mail", (await people("email_verified", "exists")) === "never");
+    check("filter unverified e-mail skips unknowns", (await people("email_verified", "not_exists")) === "pay");
+    check("filter signup app ignores case", (await people("signup_app", "is", "mate")) === "pay");
+    check("filter signup app is not", (await people("signup_app", "is_not", "mate")) === "lapsed,lead,never,spend,two,unknown");
+    check("filter registered before", (await people("registered_at", "before", "2025-01-01")) === "pay");
+  }
+
+  // ---- bans ----
+  {
+    const user = (id: string, status?: "active" | "banned") => publicUpsertContact(A, { external_id: id, email: `${id}@x.example`, name: id, status });
+    await user("pa-x-bad", "banned");
+    await user("pa-x-good", "active");
+    const client = (status?: "active" | "banned") => publicSyncCompany(A, {
+      external_id: "pa-xc", name: "PA Co Ban", status,
+      members: [{ external_id: "pa-x-bad", role: "owner" }, { external_id: "pa-x-good", role: "admin" }],
+      projects: [{ external_id: "pa-xp", name: "Miner", services: [{ type: "bantech@1" }] }],
+    });
+    const banned = await client("banned");
+    check("a banned client keeps its projects and people", banned.company.account_status === "banned" && banned.company.projects.length === 1 && banned.company.members.length === 2);
+    const bad = (await listContacts(A, { q: "pa-x-bad@" })).contacts[0];
+    check("a banned user reads as banned and keeps the client", bad.account_status === "banned" && bad.companies?.[0]?.account?.status === "banned");
+    check("a user whose only client is banned has no live client", (await listContacts(A, { q: "pa-x-good@" })).contacts[0].account_status === "user");
+    check("companies: filter banned", (await listCompanies(A, { q: "PA Co Ban", conditions: [{ field: "account_status", op: "is", value: "banned" }] })).length === 1);
+    check("a banned client doesn't match client filters", (await listContacts(A, { q: "pa-x-", conditions: [{ field: "tech:bantech", op: "exists" }] })).total === 0);
+    check("a banned client's services aren't counted", !(await technologyOverview(A)).some((u) => u.technology === "bantech"));
+    check("an omitted status keeps the ban", (await client()).company.account_status === "banned" && (await user("pa-x-bad")).status === "updated"
+      && (await publicGetContactStatus("pa-x-bad")) === "banned");
+    await publicRemoveContact(A, "pa-x-bad");
+    check("a removed user stays banned", (await publicGetContactStatus("pa-x-bad")) === "banned");
+    await user("pa-x-bad", "active");
+    const lifted = await client("active");
+    check("active lifts the ban", lifted.company.account_status === "customer" && (await publicGetContactStatus("pa-x-bad")) === "customer");
+    check("...and its services count again", (await technologyOverview(A)).some((u) => u.technology === "bantech"));
+
+    // Who a broadcast reaches.
+    await user("pa-x-bad", "banned");
+    await user("pa-x-gone");
+    await publicRemoveContact(A, "pa-x-gone");
+    await createContact(A, { email: "pa-x-spam@x.example", name: "Spam" });
+    await superPool.query("UPDATE contacts SET spam_at = now() WHERE email = 'pa-x-spam@x.example'");
+    const reach = async (segment: object) => (await previewRecipients(A, { q: "pa-x-", ...segment }, "email")).recipients.map((r) => r.handle.slice(5, -10)).sort().join();
+    const former = { field: "account_status", op: "is", value: "former" };
+    check("a broadcast skips banned, former and spam-hidden people", (await reach({})) === "good");
+    check("the reach count agrees", (await previewSegment(A, { q: "pa-x-" })).reachable.email === 1);
+    check("former users get it when the segment asks for them", (await reach({ conditions: [former] })) === "gone");
+    check("...in an OR group too", (await reach({ conditionGroups: [[former], [{ field: "account_status", op: "is", value: "customer" }]] })) === "gone,good");
+    check("a group that doesn't ask for former users skips them", (await reach({ conditionGroups: [
+      [former, { field: "name", op: "is", value: "nobody" }], [{ field: "email", op: "contains", value: "pa-x-" }]] })) === "good");
+    check("banned people never get it, even when asked for", (await reach({ conditions: [{ ...former, value: "banned" }] })) === "");
+  }
+
+  // ---- a person signs up again and gets a new id for the same e-mail ----
+  {
+    const old = await createContact(A, { external_id: "pa-r-old1", email: "pa-r1@x.example", name: "Again" });
+    const unproven = [await publicUpsertContact(A, { external_id: "pa-r-new1", email: "pa-r1@x.example" }),
+      await publicUpsertContact(A, { external_id: "pa-r-new1", email: "pa-r1@x.example", email_verified: false })];
+    check("an e-mail that isn't known to be verified doesn't take over the old contact", unproven[0].status === "conflict");
+    const fresh = unproven[1];
+    const kept = await getContact(A, old.id);
+    check("an unverified e-mail moves to a new contact, the old one keeps its id and notes the address",
+      fresh.status === "created" && fresh.contact.id !== old.id && fresh.contact.email === "pa-r1@x.example" && fresh.warnings.includes("email_moved")
+      && kept?.external_id === "pa-r-old1" && kept.email === null && kept.attributes["Previous e-mail"] === "pa-r1@x.example");
+    if (fresh.status === "created") await superPool.query("DELETE FROM contacts WHERE id = $1", [fresh.contact.id]);
+    await superPool.query("UPDATE contacts SET email = 'pa-r1@x.example', attributes = '{}' WHERE id = $1", [old.id]);
+
+    const topic = await createTopic(A, { name: "PA topic moved" });
+    const quiet = await createContact(A, { external_id: "pa-r-old6", email: "pa-r6@x.example", name: "Quiet" });
+    await publicSetTopic(A, "pa-r-old6", topic.id, false);
+    await superPool.query("UPDATE contacts SET unsubscribed_at = now(), unsubscribed_source = 'contact' WHERE id = $1", [quiet.id]);
+    const moved6 = await publicUpsertContact(A, { external_id: "pa-r-new6", email: "pa-r6@x.example", email_verified: false });
+    const topics6 = await publicSetTopic(A, "pa-r-new6", topic.id, false);
+    check("the opt-outs move with the address", moved6.status === "created" && !moved6.contact.subscribed && moved6.contact.unsubscribed_source === "contact"
+      && topics6.status === "ok");
+    const optouts = await superPool.query("SELECT count(*)::int AS n FROM contact_topic_optouts WHERE topic_id = $1", [topic.id]);
+    check("...including the topic opt-outs", optouts.rows[0].n === 2);
+    await deleteTopic(A, topic.id);
+
+    // The new id syncs first without an e-mail, then with the unverified address of an old contact.
+    const old7 = await createContact(A, { external_id: "pa-r-old7", email: "pa-r7@x.example", name: "Seven" });
+    await superPool.query("UPDATE contacts SET unsubscribed_at = now(), unsubscribed_source = 'contact' WHERE id = $1", [old7.id]);
+    const new7 = await publicUpsertContact(A, { external_id: "pa-r-new7", subscribed: false });
+    const moved7 = await publicUpsertContact(A, { external_id: "pa-r-new7", email: "pa-r7@x.example", email_verified: false });
+    check("an existing contact of the new id takes the address", new7.status === "created" && moved7.status === "updated"
+      && moved7.contact.id === new7.contact.id && moved7.contact.email === "pa-r7@x.example" && moved7.warnings.includes("email_moved"));
+    check("a person's own opt-out stays theirs, so the API can't undo it", moved7.status === "updated" && moved7.contact.unsubscribed_source === "contact");
+    const resub = await publicUpsertContact(A, { external_id: "pa-r-new7", subscribed: true });
+    check("...a re-subscribe is blocked", resub.status === "updated" && !resub.contact.subscribed && resub.warnings.includes("resubscribe_blocked"));
+    const again7 = await publicUpsertContact(A, { external_id: "pa-r-new7", email: "pa-r7@x.example", email_verified: false });
+    check("a second sync moves nothing", again7.status === "updated" && again7.warnings.length === 0);
+
+    // An unsubscribe link in an e-mail that went to the old contact.
+    const old8 = await createContact(A, { external_id: "pa-r-old8", email: "pa-r8@x.example", name: "Eight" });
+    const new8 = await publicUpsertContact(A, { external_id: "pa-r-new8", email: "pa-r8@x.example", email_verified: false });
+    const topic8 = await createTopic(A, { name: "PA topic old link" });
+    const page = await setSubscription(A, old8.id, true);
+    await setTopicOptout(A, old8.id, topic8.id, true);
+    const after8 = await publicGetContact(A, "pa-r-new8");
+    const topicRows = await superPool.query("SELECT count(*)::int AS n FROM contact_topic_optouts WHERE topic_id = $1", [topic8.id]);
+    check("an old unsubscribe link opts the address out where it lives now", new8.status === "created" && after8?.subscribed === false
+      && page?.email === "pa-r8@x.example" && topicRows.rows[0].n === 2);
+    await deleteTopic(A, topic8.id);
+
+    // The new account verifies the address later and gets the old history back.
+    const verified8 = await publicUpsertContact(A, { external_id: "pa-r-new8", email: "pa-r8@x.example", email_verified: true });
+    const merged8 = new8.status === "created" ? await getContact(A, new8.contact.id) : null;
+    // The new account changes its address, so old links of the first contact no longer reach it.
+    const old9 = await createContact(A, { external_id: "pa-r-old9", email: "pa-r9@x.example", name: "Nine" });
+    await publicUpsertContact(A, { external_id: "pa-r-new9", email: "pa-r9@x.example", email_verified: false });
+    await publicUpsertContact(A, { external_id: "pa-r-new9", email: "pa-r9-new@x.example" });
+    const page9 = await setSubscription(A, old9.id, true);
+    check("an old link doesn't reach an account that changed its address", (await publicGetContact(A, "pa-r-new9"))?.subscribed === true && page9?.email === null);
+
+    // The old account comes back with another address, so its links are its own again.
+    const old11 = await publicUpsertContact(A, { external_id: "pa-r-old11", email: "pa-r11@x.example" });
+    await publicRemoveContact(A, "pa-r-old11");
+    await publicUpsertContact(A, { external_id: "pa-r-new11", email: "pa-r11@x.example", email_verified: false });
+    await publicUpsertContact(A, { external_id: "pa-r-old11", email: "pa-r11-back@x.example" });
+    if (old11.status === "created") await setSubscription(A, old11.contact.id, true);
+    check("an old account with its own address again doesn't reach the new one", (await publicGetContact(A, "pa-r-new11"))?.subscribed === true
+      && (await publicGetContact(A, "pa-r-old11"))?.subscribed === false);
+
+    // A chain: the address moves twice, and the last account verifies.
+    const oldA = await createContact(A, { external_id: "pa-r-a", email: "pa-r10@x.example", name: "Ten" });
+    await publicUpsertContact(A, { external_id: "pa-r-b", email: "pa-r10@x.example", email_verified: false });
+    await publicRemoveContact(A, "pa-r-b");
+    await publicUpsertContact(A, { external_id: "pa-r-c", email: "pa-r10@x.example", email_verified: false });
+    await setSubscription(A, oldA.id, true);
+    check("an old link reaches the end of a chain", (await publicGetContact(A, "pa-r-c"))?.subscribed === false);
+    const verifiedC = await publicUpsertContact(A, { external_id: "pa-r-c", email: "pa-r10@x.example", email_verified: true });
+    check("verifying merges the whole chain", verifiedC.status === "updated" && (await getContact(A, oldA.id)) === null
+      && (await publicGetContact(A, "pa-r-b")) === null);
+
+    check("verifying later merges the old contact back in", verified8.status === "updated" && verified8.warnings.includes("lead_merged")
+      && (await getContact(A, old8.id)) === null && merged8?.external_id === "pa-r-new8" && !("Previous e-mail" in (merged8?.attributes ?? {})));
+    const again = await publicUpsertContact(A, { external_id: "pa-r-new1", email: "pa-r1@x.example", email_verified: true });
+    check("a never synced id is replaced and the contact stays the same", again.status === "updated" && again.contact.id === old.id
+      && again.contact.external_id === "pa-r-new1" && again.warnings.includes("external_id_replaced"));
+
+    await publicUpsertContact(A, { external_id: "pa-r-old2", email: "pa-r2@x.example" });
+    await publicRemoveContact(A, "pa-r-old2");
+    const back = await publicUpsertContact(A, { external_id: "pa-r-new2", email: "pa-r2@x.example", email_verified: true });
+    check("a removed id is replaced and the person is live again", back.status === "updated" && back.contact.external_id === "pa-r-new2" && back.contact.account_status === "user");
+
+    const clash = await publicUpsertContact(A, { external_id: "pa-r-new3", email: "pa-r2@x.example", email_verified: true });
+    check("another live account still conflicts", clash.status === "conflict");
+
+    const stale = await createContact(A, { external_id: "pa-r-old4", email: "pa-r4@x.example", name: "Stale" });
+    const live = await publicUpsertContact(A, { external_id: "pa-r-new4", email: "pa-r4-other@x.example" });
+    const moved = await publicUpsertContact(A, { external_id: "pa-r-new4", email: "pa-r4@x.example", email_verified: true });
+    check("an e-mail that moves onto an unclaimed contact merges the two", moved.status === "updated" && live.status === "created"
+      && moved.contact.id === live.contact.id && moved.contact.external_id === "pa-r-new4" && (await getContact(A, stale.id)) === null);
+
+    const lead5 = await createContact(A, { email: "pa-r5-lead@x.example", name: "Lead" });
+    const signedUp = await publicUpsertContact(A, { external_id: "pa-r5", email: "pa-r5@x.example", signup_app: "BOX", email_verified: true, registered_at: "2025-01-01T00:00:00Z", status: "banned" });
+    const merged = signedUp.status === "created" ? await mergeContacts(A, lead5.id, signedUp.contact.id) : null;
+    check("merging a synced contact into a lead keeps its signup facts and the ban", merged?.signup_app === "BOX" && merged.email_verified === true
+      && merged.registered_at !== null && merged.account_status === "banned");
+  }
+
+  // ---- cleanup of imported and empty lookalike companies (0115, 0150) ----
+  {
+    const migration = (file: string) => superPool.query(readFileSync(new URL(`../../../packages/db/migrations/${file}`, import.meta.url), "utf8"));
+    const add = async (name: string, attributes: object, domain = "") => (await superPool.query(
+      "INSERT INTO companies (tenant_id, name, attributes, domain) VALUES ($1, $2, $3, $4) RETURNING id", [A, name, JSON.stringify(attributes), domain])).rows[0].id as string;
+    const exists = async (id: string) => (await superPool.query("SELECT 1 FROM companies WHERE id = $1", [id])).rowCount === 1;
+
+    await publicUpsertContact(A, { external_id: "pa-m1", email: "pa-m1@x.example", name: "pa-m1" });
+    await publicUpsertContact(A, { external_id: "pa-m2", email: "pa-m2@x.example", name: "pa-m2" });
+    const { company } = await publicSyncCompany(A, { external_id: "pa-mc", name: "PA Co Merge", members: [{ external_id: "pa-m1", role: "owner" }] });
+    await migration("0115_backfill_contact_companies.sql");
+    check("the backfill adds no company next to a synced client",
+      (await superPool.query("SELECT 1 FROM companies WHERE name = 'PA Co Merge'")).rowCount === 1);
+
+    await publicSyncCompany(A, { external_id: "pa-md1", name: "PA Co Double" });
+    await publicSyncCompany(A, { external_id: "pa-md2", name: "PA Co Double" });
+    const ambiguous = await createContact(A, { email: "pa-amb@x.example", name: "Ambiguous" });
+    await superPool.query("UPDATE contacts SET company = 'PA Co Double' WHERE id = $1", [ambiguous.id]);
+    await migration("0115_backfill_contact_companies.sql");
+    check("the backfill doesn't guess between clients with the same name", (await getContact(A, ambiguous.id))?.companies?.length === 0);
+
+    const twin = await add("PA Co Merge Old", { "Company ID": "pa-mc", "Monthly Spend": "0" });
+    const empty = await add("pa co merge", {});
+    const withDomain = await add("PA Co Merge Domain", { "Company ID": "pa-mc", "Monthly Spend": "0" }, "merge.example");
+    const imported = await createContact(A, { email: "pa-old@x.example", name: "Old", attributes: { "Monthly Spend": "0", "Company ID": "pa-mc", services_count: "3", City: "Brno" } });
+    await updateContact(A, imported.id, { company_ids: [twin] });
+    const idOf = async (ext: string) => (await listContacts(A, { q: `${ext}@` })).contacts[0].id;
+    await superPool.query("INSERT INTO contact_companies (tenant_id, contact_id, company_id) VALUES ($1, $2, $4), ($1, $3, $4)", [A, await idOf("pa-m1"), await idOf("pa-m2"), twin]);
+    const own = await createContact(A, { email: "pa-own@x.example", name: "Own", attributes: { "Monthly Spend": "12" } });
+
+    const oldClient = await add("PA Co Old Client", { "Company ID": "pa-gone", "Monthly Spend": "0", region: "prg1" });
+    const imports = { "Monthly Spend": "0", "Company ID": "pa-gone" };
+    const person = async (id: string, attributes: object, seenDaysAgo: number) => {
+      const { id: contactId } = await createContact(A, { external_id: id, email: `${id}@x.example`, name: id, attributes: attributes as Record<string, unknown> });
+      await superPool.query("UPDATE contacts SET last_seen_at = now() - make_interval(days => $2) WHERE id = $1", [contactId, seenDaysAgo]);
+      return contactId;
+    };
+    const longGone = await person("pa-i-gone", imports, 400);
+    const internal = await person("pa-i-internal", imports, 3);
+    const unknownClient = await person("pa-i-unknown", { "Monthly Spend": "0", "Company ID": "pa-nowhere" }, 400);
+    const visitor = await person("pa-i-visitor", {}, 400);
+
+    await migration("0150_imported_companies_cleanup.sql");
+    const oldRow = await getCompany(A, oldClient);
+    check("an imported client outside the sync becomes a former client with its id", oldRow?.account_status === "former" && oldRow.external_id === "pa-gone"
+      && JSON.stringify(oldRow.attributes) === JSON.stringify({ region: "prg1" }));
+    check("an imported user who is long gone becomes a former user", (await getContact(A, longGone))?.account_status === "former");
+    check("an imported user who was around lately stays as is", (await getContact(A, internal))?.account_status === "lead");
+    check("a user who didn't come from the import stays as is", (await getContact(A, visitor))?.account_status === "lead");
+    check("a client id that no company has is kept", JSON.stringify((await getContact(A, unknownClient))?.attributes) === JSON.stringify({ "Company ID": "pa-nowhere" })
+      && JSON.stringify((await getContact(A, longGone))?.attributes) === "{}");
+    const revived = await publicSyncCompany(A, { external_id: "pa-gone", name: "PA Co Old Client", status: "banned" });
+    check("a later sync finds the old client again", !revived.created && revived.company.id === oldClient && revived.company.account_status === "banned");
+    check("the imported duplicate and the empty lookalike are removed", !(await exists(twin)) && !(await exists(empty)));
+    check("a company with a domain stays", await exists(withDomain));
+    const moved = await getContact(A, imported.id);
+    check("a person outside the sync moves to the client, still as the primary", moved?.company_id === company.id && moved.company === "PA Co Merge"
+      && moved.companies?.length === 1 && moved.companies[0].is_primary && moved.companies[0].source === "manual");
+    check("the numbers that the sync replaces are gone, the rest stays", JSON.stringify(moved?.attributes) === JSON.stringify({ City: "Brno" }));
+    const m1 = await getContact(A, await idOf("pa-m1"));
+    check("a synced member keeps one synced membership", m1?.companies?.length === 1 && m1.companies[0].source === "sync" && m1.companies[0].role === "owner");
+    check("a live person whom the sync doesn't list isn't added", (await getContact(A, await idOf("pa-m2")))?.companies?.length === 0);
+    check("an attribute that didn't come from the import stays", (await getContact(A, own.id))?.attributes["Monthly Spend"] === "12");
   }
 
   // ---- topic opt-out ----

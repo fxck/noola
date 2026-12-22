@@ -4,6 +4,7 @@ import type { ContactFilterCondition, ContactSortField } from "@repo/contracts";
 import { countryCentroid, jitterFromId } from "./country-centroids.js";
 import { versionStatusSql } from "./tech-status.js";
 import { resolveCompanyByName } from "./companies.js";
+import { accountPredicate, companyAccountJsonSql, isAccountField, type CompanyAccount } from "./account-fields.js";
 
 // The contacts directory + back-office sync. A tenant-scoped people/company directory
 // with free-form attributes (RLS-isolated), an idempotent upsert (on the caller's stable
@@ -43,23 +44,29 @@ export interface ContactRow {
   companies?: ContactCompany[];
   /** Derived (list/get only, 0121): see contactAccountStatusSql. */
   account_status?: ContactAccountStatus;
+  /** Signup in the system of record, as the account sync sends it. Null when unknown. */
+  registered_at: string | null;
+  email_verified: boolean | null;
+  signup_app: string | null;
 }
 
-/** customer = synced member of a live synced company; user = synced person with no live company;
+/** banned = banned in the system of record; customer = synced member of a live synced company;
+ *  user = synced person with no live company;
  *  former = was synced (person or company membership) but removed in the system of record;
  *  lead = never synced (widget visitor, CSV/conference contact, email sender). */
-export type ContactAccountStatus = "customer" | "user" | "former" | "lead";
+export type ContactAccountStatus = "banned" | "customer" | "user" | "former" | "lead";
 
 /** SQL for a contact's account_status, correlated on the unaliased `contacts` table (every filter
  *  consumer — directory, segment preview, broadcast resolution — selects FROM contacts). Only a
  *  SYNC-owned membership makes a customer: an agent linking a lead to a synced company by hand
  *  doesn't. */
 export const CONTACT_ACCOUNT_STATUS_SQL = `(CASE
+  WHEN contacts.banned_at IS NOT NULL THEN 'banned'
   WHEN EXISTS (SELECT 1 FROM contact_companies acc JOIN companies aco ON aco.tenant_id = acc.tenant_id AND aco.id = acc.company_id
                 WHERE acc.contact_id = contacts.id AND acc.source = 'sync'
-                  AND aco.synced_at IS NOT NULL AND aco.sync_removed_at IS NULL) THEN 'customer'
+                  AND aco.synced_at IS NOT NULL AND aco.sync_removed_at IS NULL AND aco.banned_at IS NULL) THEN 'customer'
   WHEN contacts.synced_at IS NOT NULL AND contacts.sync_removed_at IS NULL THEN 'user'
-  WHEN contacts.synced_at IS NOT NULL OR EXISTS (SELECT 1 FROM contact_companies acc WHERE acc.contact_id = contacts.id AND acc.source = 'sync') THEN 'former'
+  WHEN contacts.synced_at IS NOT NULL OR contacts.sync_removed_at IS NOT NULL OR EXISTS (SELECT 1 FROM contact_companies acc WHERE acc.contact_id = contacts.id AND acc.source = 'sync') THEN 'former'
   ELSE 'lead' END)`;
 
 /** One company a contact belongs to (0111 many-to-many). `is_primary` marks the account that
@@ -71,6 +78,8 @@ export interface ContactCompany {
   role?: string;
   /** 'sync' = owned by the account sync (replaced on every members sync); 'manual' otherwise. */
   source?: string;
+  /** Null for a company that was never synced. */
+  account?: CompanyAccount | null;
 }
 
 /** A partial patch for a contact — the fields a caller may set. Undefined = leave alone;
@@ -114,6 +123,8 @@ export interface ListFilters {
   // OR groups: each inner array is AND-combined, the groups OR together —
   // ((g1c1 AND g1c2) OR (g2c1 …)). AND-combined with everything above.
   conditionGroups?: ContactFilterCondition[][];
+  /** Leave out former users wherever the conditions don't ask for them, for each OR group on its own. */
+  skipFormer?: boolean;
   /** identified = has a name or email; anonymous = neither (widget visitors etc.). */
   identity?: "identified" | "anonymous";
   sort?: { by: ContactSortField; dir: "asc" | "desc" };
@@ -122,7 +133,7 @@ export interface ListFilters {
 }
 
 const COLS =
-  "id, external_id, email, name, company, company_id, attributes, created_at, updated_at, avatar_url, unsubscribed_at, unsubscribed_source, tags";
+  "id, external_id, email, name, company, company_id, attributes, created_at, updated_at, avatar_url, unsubscribed_at, unsubscribed_source, tags, registered_at, email_verified, signup_app";
 
 export type UnsubscribeSource = "api" | "contact" | "agent" | "import";
 
@@ -145,7 +156,7 @@ const DERIVED_COLS = `${COLS}, last_seen_at,
   (last_seen_at IS NOT NULL AND last_seen_at > now() - interval '3 minutes') AS online,
   COALESCE((
     SELECT json_agg(json_build_object('id', co.id, 'name', co.name, 'is_primary', cc.is_primary,
-                                      'role', cc.role, 'source', cc.source)
+                                      'role', cc.role, 'source', cc.source, 'account', ${companyAccountJsonSql("co")})
              ORDER BY cc.is_primary DESC, co.name ASC)
       FROM contact_companies cc
       JOIN companies co ON co.tenant_id = cc.tenant_id AND co.id = cc.company_id
@@ -164,8 +175,10 @@ const CORE_COL: Record<string, string> = {
   updated_at: "updated_at",
   last_seen_at: "last_seen_at",
   unsubscribed_at: "unsubscribed_at",
+  registered_at: "registered_at",
+  signup_app: "signup_app",
 };
-const DATE_FIELDS = new Set(["created_at", "updated_at", "unsubscribed_at"]);
+const DATE_FIELDS = new Set(["created_at", "updated_at", "unsubscribed_at", "registered_at"]);
 
 /** Compile one filter-builder condition into a SQL clause, binding params positionally into
  *  the shared params array. Unknown fields / incomplete value-ops are skipped (the schema
@@ -185,18 +198,18 @@ function rolesOf(conds: ContactFilterCondition[] | undefined): string[] {
 
 const VERSION_RE = /^[0-9]+(\.[0-9]+)*$/;
 
-/** A contact's LIVE account memberships: sync-owned links to synced, not-removed companies
+/** A contact's LIVE account memberships: sync-owned links to synced companies that are neither removed nor banned
  *  (aliases acc_m / acc_co). `rolesParam` restricts to the group's roles. */
 function membershipFrom(rolesParam: string | null): string {
   return `contact_companies acc_m
       JOIN companies acc_co ON acc_co.tenant_id = acc_m.tenant_id AND acc_co.id = acc_m.company_id
      WHERE acc_m.contact_id = contacts.id AND acc_m.source = 'sync'
-       AND acc_co.synced_at IS NOT NULL AND acc_co.sync_removed_at IS NULL
+       AND acc_co.synced_at IS NOT NULL AND acc_co.sync_removed_at IS NULL AND acc_co.banned_at IS NULL
        ${rolesParam ? `AND lower(acc_m.role) = ANY(${rolesParam}::text[])` : ""}`;
 }
 
-/** Account conditions (0121): technology usage/version, EOL usage, role, client spend, project
- *  count — all over the contact's live memberships. Returns true when `field` was one of them. */
+/** Account conditions (0121): technology usage/version, EOL usage, role, and the client's account fields (spend, payments,
+ *  signup). All of them look at the contact's live memberships. Returns true when `field` was one of them. */
 function compileAccountCondition(
   cond: ContactFilterCondition,
   clauses: string[],
@@ -205,10 +218,7 @@ function compileAccountCondition(
 ): boolean {
   const { field, op } = cond;
   const value = (cond.value ?? "").trim();
-  const isAccountField =
-    field.startsWith("tech:") || field === "tech_eol" || field === "company_role" ||
-    field === "company.avg_monthly_spend" || field === "company.project_count";
-  if (!isAccountField) return false;
+  if (!field.startsWith("tech:") && field !== "tech_eol" && field !== "company_role" && !isAccountField(field)) return false;
 
   const rolesParam = (): string | null => {
     if (!ctx.roles?.length || field === "company_role") return null;
@@ -264,17 +274,11 @@ function compileAccountCondition(
     return true;
   }
 
-  // Numeric account fields: any live membership whose company satisfies it.
-  if (!/^-?[0-9]+(\.[0-9]+)?$/.test(value)) return true;
-  const cmp = op === "lt" ? "<" : op === "gt" ? ">" : op === "is" ? "=" : op === "is_not" ? "<>" : null;
-  if (!cmp) return true;
-  const rp = rolesParam();
-  params.push(value);
-  const v = `$${params.length}`;
-  const expr = field === "company.avg_monthly_spend"
-    ? `acc_co.avg_monthly_spend ${cmp} ${v}::numeric`
-    : `(SELECT count(*) FROM company_projects acc_pc WHERE acc_pc.company_id = acc_co.id) ${cmp} ${v}::int`;
-  exists(`${membershipFrom(rp)} AND ${expr}`);
+  const pred = accountPredicate(field, op, value, "acc_co", params);
+  if (!pred) return true;
+  const clients = membershipFrom(rolesParam());
+  if (pred.negate) exists(clients);
+  exists(`${clients} AND ${pred.sql}`, pred.negate);
   return true;
 }
 
@@ -363,6 +367,17 @@ function compileCondition(cond: ContactFilterCondition, clauses: string[], param
     if (op === "before" || op === "after") return; // ordering ops are date-only
     params.push(key);
     valueClause(`attributes ->> $${params.length}`);
+    return;
+  }
+
+  if (field === "signup_app" && (op === "is" || op === "is_not")) {
+    params.push(value);
+    clauses.push(`lower(signup_app) ${op === "is" ? "=" : "IS DISTINCT FROM"} lower($${params.length})`);
+    return;
+  }
+  if (field === "email_verified") {
+    if (op === "exists") clauses.push("email_verified IS TRUE");
+    else if (op === "not_exists") clauses.push("email_verified IS FALSE");
     return;
   }
 
@@ -473,6 +488,10 @@ export function buildContactWhere(filters: ListFilters = {}): { clauses: string[
   }
   // OR groups: compile each group into its own clause list, AND within, OR across. A group
   // whose conditions all get skipped disappears; if EVERY group vanishes, so does the OR.
+  const asksForFormer = (conds: ContactFilterCondition[] | undefined): boolean =>
+    (conds ?? []).some((c) => c.field === "account_status" && c.op === "is" && c.value === "former");
+  const skipFormer = filters.skipFormer === true && !asksForFormer(filters.conditions);
+  const notFormer = `${CONTACT_ACCOUNT_STATUS_SQL} <> 'former'`;
   const groupSqls: string[] = [];
   for (const group of filters.conditionGroups ?? []) {
     const groupClauses: string[] = [];
@@ -480,9 +499,12 @@ export function buildContactWhere(filters: ListFilters = {}): { clauses: string[
     // the flat conditions AND with every group).
     const groupCtx: ConditionCtx = { roles: [...(topCtx.roles ?? []), ...rolesOf(group)] };
     for (const cond of group) compileCondition(cond, groupClauses, params, groupCtx);
-    if (groupClauses.length) groupSqls.push(`(${groupClauses.join(" AND ")})`);
+    if (!groupClauses.length) continue;
+    if (skipFormer && !asksForFormer(group)) groupClauses.push(notFormer);
+    groupSqls.push(`(${groupClauses.join(" AND ")})`);
   }
   if (groupSqls.length) clauses.push(`(${groupSqls.join(" OR ")})`);
+  else if (skipFormer) clauses.push(notFormer);
   return { clauses, params };
 }
 
@@ -1091,19 +1113,36 @@ export async function absorbAnonymousContact(c: PoolClient, keepId: string, drop
   return foldContactOn(c, keepId, dropId);
 }
 
+/** The contact and every contact that its e-mail moved to (public-contacts.ts) and that still holds it or passed it on,
+ *  for an opt-out through an old link. A contact with an address of its own again forwards nothing.
+ *  `param` holds the contact id. */
+export function emailOwnersSql(param: string): string {
+  return `(WITH RECURSIVE owners(id, depth) AS (
+             SELECT ${param}::uuid, 0
+             UNION SELECT n.id, o.depth + 1 FROM owners o
+               JOIN contacts c ON c.id = o.id AND c.email IS NULL
+               JOIN contacts n ON n.id = c.email_moved_to
+                AND lower(COALESCE(n.email, n.attributes->>'Previous e-mail')) = lower(c.attributes->>'Previous e-mail')
+              WHERE o.depth < 5)
+           SELECT id FROM owners)`;
+}
+
+/** SQL for a contact whose external_id no live account uses: it was never synced, or the system of record removed it.
+ *  A person who signs up again gets a new id there, and the old contact is still theirs. */
+export const UNCLAIMED_CONTACT_SQL = "(external_id IS NULL OR synced_at IS NULL OR sync_removed_at IS NOT NULL)";
+
 /**
- * Fold a LEAD — a contact that has never been synced (no external_id), however much we know about
- * them — into `keepId`. The sync's case: the email a system of record just moved onto an account is
+ * Fold a contact that no live account claims (UNCLAIMED_CONTACT_SQL), however much we know about
+ * them, into `keepId`. The sync's case: the email a system of record just moved onto an account is
  * held by someone we met first (an imported conference row, a person who emailed in, a widget
  * visitor who gave their address). Same human, so the lead CONVERTS instead of blocking the sync,
  * and their conversations, tags and first-seen come with them.
  *
- * A contact carrying an external_id of its own is never folded: that is a second real account, and
- * two accounts fighting over one email is a conflict for the caller to report, not something to
- * merge away silently.
+ * A contact of another live account is never folded: two accounts fighting over one email is a
+ * conflict for the caller to report, not something to merge away silently.
  */
 export async function absorbLeadContact(c: PoolClient, keepId: string, dropId: string): Promise<boolean> {
-  const drop = await c.query(`SELECT id FROM contacts WHERE id = $1 AND external_id IS NULL`, [dropId]);
+  const drop = await c.query(`SELECT id FROM contacts WHERE id = $1 AND ${UNCLAIMED_CONTACT_SQL}`, [dropId]);
   if (!drop.rowCount) return false;
   return foldContactOn(c, keepId, dropId);
 }
@@ -1349,10 +1388,10 @@ function latestTs(a: string | null | undefined, b: string | null | undefined): s
 async function foldContactOn(c: PoolClient, keepId: string, dropId: string): Promise<boolean> {
   if (!keepId || !dropId || keepId === dropId) return false;
   const rows = await c.query(
-    `SELECT ${COLS}, last_seen_at, synced_at, sync_removed_at FROM contacts WHERE id = ANY($1::uuid[])`,
+    `SELECT ${COLS}, last_seen_at, synced_at, sync_removed_at, banned_at FROM contacts WHERE id = ANY($1::uuid[])`,
     [[keepId, dropId]],
   );
-  type FoldRow = ContactRow & { synced_at: string | null; sync_removed_at: string | null };
+  type FoldRow = ContactRow & { synced_at: string | null; sync_removed_at: string | null; banned_at: string | null };
   const all = rows.rows as FoldRow[];
   const keep = all.find((r) => r.id === keepId);
   const drop = all.find((r) => r.id === dropId);
@@ -1414,6 +1453,8 @@ async function foldContactOn(c: PoolClient, keepId: string, dropId: string): Pro
            WHERE k.tenant_id = cc.tenant_id AND k.contact_id = $1 AND k.company_id = cc.company_id)`,
     [keepId, dropId],
   );
+  // A contact whose e-mail moved to the dropped one now points at the survivor.
+  await c.query("UPDATE contacts SET email_moved_to = $1 WHERE email_moved_to = $2", [keepId, dropId]);
   // Delete the duplicate (cascading its leftover identities + company memberships) so a unique
   // email/external_id it holds can't collide with the kept contact's fill-in.
   await c.query("DELETE FROM contacts WHERE id = $1", [dropId]);
@@ -1423,11 +1464,13 @@ async function foldContactOn(c: PoolClient, keepId: string, dropId: string): Pro
             attributes = $7::jsonb, unsubscribed_at = $8::timestamptz, avatar_url = $9,
             last_seen_at = $10::timestamptz, unsubscribed_source = $11, tags = $12::text[],
             created_at = $13::timestamptz, synced_at = $14::timestamptz,
-            sync_removed_at = $15::timestamptz, updated_at = now()
+            sync_removed_at = $15::timestamptz, banned_at = $16::timestamptz, registered_at = $17::timestamptz,
+            email_verified = $18, signup_app = $19, updated_at = now()
       WHERE id = $1`,
     [keepId, mergedName, mergedCompany, mergedCompanyId, mergedEmail, mergedExternal,
      JSON.stringify(mergedAttrs), mergedUnsub, mergedAvatar, mergedSeen, mergedUnsubSource,
-     mergedTags, mergedCreated, syncSide?.synced_at ?? null, syncSide?.sync_removed_at ?? null],
+     mergedTags, mergedCreated, syncSide?.synced_at ?? null, syncSide?.sync_removed_at ?? null,
+     syncSide?.banned_at ?? null, syncSide?.registered_at ?? null, syncSide?.email_verified ?? null, syncSide?.signup_app ?? null],
   );
   // Pin the junction primary to the merged company (or clear it when neither side had one).
   if (mergedCompanyId) await ensurePrimaryCompany(c, keepId, mergedCompanyId);

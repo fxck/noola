@@ -1,4 +1,5 @@
 import { api, API_URL, getToken, type ApiError } from "@/lib/api";
+import type { CompanyAccount } from "@/lib/companies";
 import type { Ticket } from "@/lib/tickets";
 
 // Contacts — the people (and the companies they belong to) who write in. A
@@ -35,17 +36,22 @@ export interface Contact {
   last_seen_at?: string | null;
   /** Derived: last_seen_at within the online window — "active now". */
   online?: boolean;
-  /** Derived (account sync): customer = synced member of a live synced company; user = synced
+  /** Derived (account sync): banned = banned in the system of record; customer = synced member of a live synced company; user = synced
    *  person without one; former = removed in the system of record; lead = never synced. */
   account_status?: AccountStatus;
+  /** Signup in your system. `created_at` is when Noola first saw the contact. */
+  registered_at?: string | null;
+  email_verified?: boolean | null;
+  signup_app?: string | null;
 }
 
-export type AccountStatus = "customer" | "user" | "former" | "lead";
+export type AccountStatus = "customer" | "user" | "banned" | "former" | "lead";
 
 export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = {
-  customer: "Customer",
-  user: "User (no client)",
-  former: "Former customer",
+  customer: "User with a client",
+  user: "User without a client",
+  banned: "Banned user",
+  former: "Former user",
   lead: "Lead",
 };
 
@@ -92,6 +98,19 @@ export interface ContactCompany {
   role?: string;
   /** "sync" = owned by the account sync (replaced on each sync); "manual" = linked by hand. */
   source?: string;
+  /** Null for a company that was never synced. */
+  account?: CompanyAccount | null;
+}
+
+export type ContactClient = ContactCompany & { account: CompanyAccount };
+
+/** The companies that the account sync links the contact to and that are still customers, primary first. */
+export function syncedClients(c: Pick<Contact, "companies">): ContactClient[] {
+  return (c.companies ?? []).filter((co): co is ContactClient => co.source === "sync" && co.account?.status === "customer");
+}
+
+export function bannedClients(c: Pick<Contact, "companies">): ContactClient[] {
+  return (c.companies ?? []).filter((co): co is ContactClient => co.source === "sync" && co.account?.status === "banned");
 }
 
 /** Create/update payload. All optional — the server fills gaps and owns the id. */

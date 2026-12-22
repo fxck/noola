@@ -2,7 +2,7 @@ import { withTenant } from "@repo/db";
 import type { PoolClient } from "pg";
 import { PublicContactInput } from "@repo/contracts";
 import {
-  fireWebhook, optOutSourceSql, absorbLeadContact, CONTACT_ACCOUNT_STATUS_SQL,
+  fireWebhook, optOutSourceSql, absorbLeadContact, CONTACT_ACCOUNT_STATUS_SQL, UNCLAIMED_CONTACT_SQL,
   type UnsubscribeSource, type ContactAccountStatus,
 } from "./contacts.js";
 
@@ -16,7 +16,13 @@ import {
 //   - id match AND the email is held by a LEAD (no external_id of its own — an imported row, an
 //     email sender, a widget visitor): the account just moved onto an address we already knew
 //                                  → fold the lead into the synced contact, warning "lead_merged"
-//   - the email is held by a contact with a DIFFERENT external_id (two real accounts, one email)
+//   - the email is held by a contact with a DIFFERENT external_id that was never synced or was removed
+//     (the person signed up again and got a new id):
+//       email_verified true        → the same as for a lead, the new id replaces the old one, warning "external_id_replaced"
+//       email_verified false       → the new id gets the address and the old contact's opt-outs, the old contact keeps
+//                                    its conversations and the address as "Previous e-mail", warning "email_moved".
+//                                    A later upsert with email_verified true merges the old contact in (finishMove).
+//   - the email is held by another LIVE account (two real accounts, one email), or email_verified is omitted
 //                                  → conflict; nothing written
 //   - otherwise                    → create
 // Consent (`subscribed`) opts out with source 'api'; re-subscribing is allowed only for an 'api'
@@ -30,16 +36,19 @@ export interface PublicContact {
   subscribed: boolean;
   unsubscribed_at: string | null;
   unsubscribed_source: UnsubscribeSource | null;
-  /** customer / user / former / lead — see CONTACT_ACCOUNT_STATUS_SQL. */
+  /** See CONTACT_ACCOUNT_STATUS_SQL. */
   account_status: ContactAccountStatus;
   synced_at: string | null;
   sync_removed_at: string | null;
+  registered_at: string | null;
+  email_verified: boolean | null;
+  signup_app: string | null;
   created_at: string;
   updated_at: string;
 }
 
 const PUBLIC_COLS = `id, external_id, email, name, unsubscribed_at, unsubscribed_source, synced_at, sync_removed_at,
-  created_at, updated_at, ${CONTACT_ACCOUNT_STATUS_SQL} AS account_status`;
+  registered_at, email_verified, signup_app, created_at, updated_at, ${CONTACT_ACCOUNT_STATUS_SQL} AS account_status`;
 
 function toPublic(row: Record<string, unknown>): PublicContact {
   const ts = (v: unknown) => (v instanceof Date ? v.toISOString() : (v as string | null));
@@ -54,6 +63,9 @@ function toPublic(row: Record<string, unknown>): PublicContact {
     account_status: row.account_status as ContactAccountStatus,
     synced_at: ts(row.synced_at),
     sync_removed_at: ts(row.sync_removed_at),
+    registered_at: ts(row.registered_at),
+    email_verified: (row.email_verified as boolean | null) ?? null,
+    signup_app: (row.signup_app as string | null) ?? null,
     created_at: ts(row.created_at) as string,
     updated_at: ts(row.updated_at) as string,
   };
@@ -71,6 +83,31 @@ export const RESUBSCRIBE_BLOCKED = "resubscribe_blocked";
 /** Warning code: this upsert absorbed a never-synced contact (a lead) that was holding the email. */
 export const LEAD_MERGED = "lead_merged";
 
+/** Warning code: the email's contact had an external_id that no live account uses, and this upsert replaced it. */
+export const EXTERNAL_ID_REPLACED = "external_id_replaced";
+
+/** Warning code: the address moved here from an unclaimed contact, which keeps its conversations. */
+export const EMAIL_MOVED = "email_moved";
+
+/** Copy the opt-outs of `fromId` to `toId`, because they belong to the address that moved.
+ *  As in a merge, the result is an 'api' opt-out only when every opt-out was one, so the API can't undo a person's own. */
+async function carryOptOuts(c: PoolClient, fromId: string, toId: string): Promise<void> {
+  await c.query(
+    `UPDATE contacts t SET unsubscribed_at = LEAST(t.unsubscribed_at, f.unsubscribed_at),
+            unsubscribed_source = CASE WHEN t.unsubscribed_at IS NULL OR t.unsubscribed_source = 'api' THEN f.unsubscribed_source
+                                       ELSE t.unsubscribed_source END
+       FROM contacts f
+      WHERE t.id = $2 AND f.id = $1 AND f.unsubscribed_at IS NOT NULL`,
+    [fromId, toId],
+  );
+  await c.query(
+    `INSERT INTO contact_topic_optouts (tenant_id, contact_id, topic_id)
+     SELECT tenant_id, $2, topic_id FROM contact_topic_optouts WHERE contact_id = $1
+     ON CONFLICT DO NOTHING`,
+    [fromId, toId],
+  );
+}
+
 /** One strict upsert on the caller's transaction. Never throws for a business conflict (returns
  *  status "conflict"); a unique-violation race still throws pg 23505 for the caller to map. */
 async function upsertStrict(c: PoolClient, input: PublicContactInput): Promise<UpsertOutcome> {
@@ -84,18 +121,31 @@ async function upsertStrict(c: PoolClient, input: PublicContactInput): Promise<U
   let matchedBy: MatchedBy | null = target ? "external_id" : null;
 
   const warnings: string[] = [];
+  let movedFrom: string | null = null;
   if (email) {
     const holder = (
       await c.query(
-        `SELECT id, external_id, unsubscribed_at, unsubscribed_source FROM contacts
+        `SELECT id, external_id, unsubscribed_at, unsubscribed_source, ${UNCLAIMED_CONTACT_SQL} AS unclaimed FROM contacts
           WHERE email <> '' AND lower(email) = lower($1) LIMIT 1`,
         [email],
       )
-    ).rows[0] as { id: string; external_id: string | null; unsubscribed_at: Date | null; unsubscribed_source: string | null } | undefined;
-    if (holder && holder.id !== target?.id) {
-      if (holder.external_id) {
-        // Two synced accounts claiming one address. Never merged automatically — which of the two is
-        // the person is a question only the system of record can answer.
+    ).rows[0] as { id: string; external_id: string | null; unsubscribed_at: Date | null; unsubscribed_source: string | null; unclaimed: boolean } | undefined;
+    const reclaimable = !!holder?.external_id && !!holder?.unclaimed;
+    if (holder && holder.id !== target?.id && reclaimable && input.email_verified === false) {
+      // An unverified owner mustn't read the old conversations in the widget, so only the address moves.
+      await c.query(
+        `UPDATE contacts SET attributes = attributes || jsonb_build_object('Previous e-mail', email), email = NULL, updated_at = now()
+          WHERE id = $1`,
+        [holder.id],
+      );
+      movedFrom = holder.id;
+      warnings.push(EMAIL_MOVED);
+    } else if (holder && holder.id !== target?.id) {
+      // The new account can read the old conversations in the widget, so its e-mail has to be verified.
+      const mayTakeOver = !holder.external_id || (reclaimable && input.email_verified === true);
+      if (!mayTakeOver) {
+        // Two accounts claiming one address. Never merged automatically: which of the two is the
+        // person is a question only the system of record can answer.
         return {
           status: "conflict",
           error: target
@@ -104,12 +154,10 @@ async function upsertStrict(c: PoolClient, input: PublicContactInput): Promise<U
           conflict: { contact_id: holder.id, external_id: holder.external_id },
         };
       }
+      if (holder.external_id) warnings.push(EXTERNAL_ID_REPLACED);
       if (target) {
-        // The address moved onto this account and a LEAD holds it — the person we met before they
-        // signed up (imported list, email sender, widget visitor). Same human: convert the lead into
-        // this account instead of refusing the sync and leaving the email stuck on the old value.
-        // Their conversations, tags, first-seen and opt-out come along (absorbLeadContact); the
-        // address itself is freed by the fold, so the UPDATE below can take it.
+        // An unclaimed contact holds the address: a lead we met before they signed up, or their old account.
+        // It's the same person, so it's folded in with its conversations, tags and opt-out, which frees the address for the UPDATE below.
         if (await absorbLeadContact(c, target.id, holder.id)) warnings.push(LEAD_MERGED);
       } else {
         target = holder;
@@ -118,16 +166,19 @@ async function upsertStrict(c: PoolClient, input: PublicContactInput): Promise<U
     }
   }
 
+  const signup = [input.registered_at ?? null, input.email_verified ?? null, input.signup_app || null, input.status ?? null];
   if (!target) {
     const optOut = input.subscribed === false;
     const ins = await c.query(
-      `INSERT INTO contacts (tenant_id, external_id, email, name, unsubscribed_at, unsubscribed_source, synced_at)
+      `INSERT INTO contacts (tenant_id, external_id, email, name, unsubscribed_at, unsubscribed_source, synced_at,
+                             registered_at, email_verified, signup_app, banned_at)
        VALUES (current_tenant(), $1, $2, COALESCE($3, ''),
-               CASE WHEN $4 THEN now() END, CASE WHEN $4 THEN 'api' END, now())
+               CASE WHEN $4 THEN now() END, CASE WHEN $4 THEN 'api' END, now(), $5, $6, $7,
+               CASE WHEN $8::text = 'banned' THEN now() END)
        RETURNING ${PUBLIC_COLS}`,
-      [input.external_id, email, input.name ?? null, optOut],
+      [input.external_id, email, input.name ?? null, optOut, ...signup],
     );
-    return { status: "created", contact: toPublic(ins.rows[0]), matched_by: null, warnings };
+    return { status: "created", contact: await finishMove(c, input, movedFrom, ins.rows[0], warnings), matched_by: null, warnings };
   }
 
   // consent: 'out' opt out, 'in' clear an api opt-out, null leave alone.
@@ -147,14 +198,53 @@ async function upsertStrict(c: PoolClient, input: PublicContactInput): Promise<U
                                            WHEN 'in' THEN NULL ELSE unsubscribed_source END,
        unsubscribed_at = CASE $5::text WHEN 'out' THEN COALESCE(unsubscribed_at, now())
                                        WHEN 'in' THEN NULL ELSE unsubscribed_at END,
+       registered_at = COALESCE($6, registered_at),
+       email_verified = COALESCE($7, email_verified),
+       signup_app = COALESCE($8, signup_app),
+       banned_at = CASE $9::text WHEN 'banned' THEN COALESCE(banned_at, now()) WHEN 'active' THEN NULL ELSE banned_at END,
        synced_at = now(),
        sync_removed_at = NULL,
        updated_at = now()
      WHERE id = $1
      RETURNING ${PUBLIC_COLS}`,
-    [target.id, input.external_id, email, input.name ?? null, consent],
+    [target.id, input.external_id, email, input.name ?? null, consent, ...signup],
   );
-  return { status: "updated", contact: toPublic(upd.rows[0]), matched_by: matchedBy, warnings };
+  return { status: "updated", contact: await finishMove(c, input, movedFrom, upd.rows[0], warnings), matched_by: matchedBy, warnings };
+}
+
+/**
+ * The written contact, after the e-mail moves. A contact whose address came from `fromId` takes over its opt-outs, and that
+ * contact remembers where the address went. A verified contact takes back the history of every contact whose address moved to it.
+ */
+async function finishMove(
+  c: PoolClient, input: PublicContactInput, fromId: string | null, row: Record<string, unknown>, warnings: string[],
+): Promise<PublicContact> {
+  const id = row.id as string;
+  let changed = false;
+  if (fromId) {
+    await carryOptOuts(c, fromId, id);
+    await c.query(`UPDATE contacts SET email_moved_to = $2 WHERE id = $1`, [fromId, id]);
+    changed = true;
+  }
+  // A fold re-points the contacts whose address had moved to the folded one, so a chain takes a few rounds.
+  for (let round = 0; input.email_verified === true && row.email && round < 5; round++) {
+    const old = await c.query(
+      `SELECT id FROM contacts WHERE email_moved_to = $1 AND lower(attributes->>'Previous e-mail') = lower($2)`,
+      [id, row.email],
+    );
+    let folded = false;
+    for (const o of old.rows as { id: string }[]) {
+      if (await absorbLeadContact(c, id, o.id)) folded = true;
+    }
+    if (!folded) break;
+    warnings.push(LEAD_MERGED);
+    changed = true;
+  }
+  if (changed && input.email_verified === true) {
+    await c.query(`UPDATE contacts SET attributes = attributes - 'Previous e-mail' WHERE id = $1`, [id]);
+  }
+  if (!changed) return toPublic(row);
+  return toPublic((await c.query(`SELECT ${PUBLIC_COLS} FROM contacts WHERE id = $1`, [id])).rows[0]);
 }
 
 const isUniqueViolation = (e: unknown) => (e as { code?: string }).code === "23505";
