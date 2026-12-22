@@ -1,5 +1,5 @@
 import { useState, type ComponentType } from "react";
-import { Plus, X } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover } from "@/components/ui/popover";
@@ -21,6 +21,10 @@ import {
 export interface BuilderFieldDef extends FilterFieldDef {
   icon?: ComponentType<{ className?: string }>;
   options?: ComboOption[];
+  /** The value has to be one of `options`, so the editor offers only those. */
+  optionsOnly?: boolean;
+  /** A condition whose value isn't a number matches nothing on the server. */
+  numeric?: boolean;
 }
 
 // The server accepts at most 10 OR groups of 25 conditions each.
@@ -339,6 +343,36 @@ function ValueEditor({
   onChange: (v: string) => void;
   onEnter: () => void;
 }) {
+  if (field?.optionsOnly && field.options) {
+    return (
+      <div role="radiogroup" aria-label={field.label} className="rounded-md border bg-card/50">
+        {field.options.map((o, i) => {
+          const selected = o.value === value;
+          return (
+            <button
+              key={o.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              autoFocus={value ? selected : i === 0}
+              onClick={() => {
+                onChange(o.value);
+                onEnter();
+              }}
+              className={cn(
+                "flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                selected && "font-medium",
+              )}
+            >
+              <span className="truncate">{o.label}</span>
+              {selected && <Check className="size-3.5 shrink-0" />}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   const suggestions =
     !isDate && field?.options
       ? field.options.filter((o) => !value || o.label.toLowerCase().includes(value.toLowerCase())).slice(0, 20)
@@ -346,7 +380,8 @@ function ValueEditor({
   return (
     <div className="space-y-1.5">
       <input
-        type={isDate ? "date" : "text"}
+        type={isDate ? "date" : field?.numeric ? "number" : "text"}
+        step={field?.numeric ? "any" : undefined}
         autoFocus
         value={value}
         onChange={(e) => onChange(e.target.value)}

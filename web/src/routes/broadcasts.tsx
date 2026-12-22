@@ -80,12 +80,13 @@ import { type EmailTemplate, fetchEmailTemplates } from "@/lib/email-templates";
 import { type Segment as SavedSegment, fetchSegments } from "@/lib/segments";
 import { SUBSCRIPTION_OP_LABEL, fetchContacts } from "@/lib/contacts";
 import { FilterBuilder, type BuilderFieldDef } from "@/components/data-table/filter-builder";
-import { useAccountFilterFields, useTagFilterField } from "@/components/data-table/account-filter-fields";
+import { SYNCED_CONTACT_FILTER_FIELDS, useAccountFilterFields, useTagFilterField } from "@/components/data-table/account-filter-fields";
 import {
   type FilterCondition,
   type FilterOp,
   EVENT_OP_LABEL,
   OP_LABEL,
+  conditionValue,
   joinFilterGroups,
   splitFilterGroups,
 } from "@/components/data-table/types";
@@ -315,10 +316,7 @@ const CORE_FIELD_LABEL: Record<string, string> = {
   created_at: "Created",
   updated_at: "Last activity",
   unsubscribed_at: "Subscription",
-  account_status: "Account",
-  company_role: "Role at client",
-  "company.avg_monthly_spend": "Client spend / month",
-  "company.project_count": "Client projects",
+  ...Object.fromEntries(SYNCED_CONTACT_FILTER_FIELDS.map((f) => [f.key, f.label])),
   tech_eol: "EOL technology",
   tag: "Tag",
 };
@@ -345,11 +343,14 @@ function conditionClause(c: SegmentCondition): { label: string; value: string } 
     return { label: "EOL technology", value: c.op === "exists" ? "is in use" : "is not in use" };
   }
   const label = c.field.startsWith("attr:") ? c.field.slice(5) : CORE_FIELD_LABEL[c.field] ?? c.field;
+  const def = SYNCED_CONTACT_FILTER_FIELDS.find((f) => f.key === c.field);
   const opText =
     (c.field === "unsubscribed_at" ? SUBSCRIPTION_OP_LABEL[c.op] : undefined) ??
+    def?.opLabels?.[c.op as FilterOp] ??
     OP_LABEL[c.op as FilterOp] ??
     c.op;
-  return { label, value: c.value?.trim() ? `${opText} “${c.value.trim()}”` : opText };
+  const value = c.value?.trim();
+  return { label, value: value ? `${opText} “${conditionValue(value, def)}”` : opText };
 }
 
 // A segment's targeting broken into labeled clauses — rendered as label/value fact
@@ -1776,11 +1777,14 @@ function ComposeBroadcast({
                         <span className="text-muted-foreground">
                           {" "}
                           ({preview.total.toLocaleString()} match
-                          {unreachable > 0
-                            ? `, ${unreachable.toLocaleString()} not reachable on ${CHANNEL_LABEL[channel]}`
-                            : ""}
-                          )
+                          {unreachable > 0 ? `, ${unreachable.toLocaleString()} won't get it` : ""})
                         </span>
+                        {unreachable > 0 && (
+                          <span className="block text-xs text-muted-foreground">
+                            Broadcasts skip people who unsubscribed, are banned, are hidden as spam or can't be reached on{" "}
+                            {CHANNEL_LABEL[channel]}. Former users are skipped too, unless you filter by Account is Former user.
+                          </span>
+                        )}
                       </span>
                     );
                   })()

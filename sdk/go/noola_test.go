@@ -46,6 +46,17 @@ func TestCompanyInputNilVsEmpty(t *testing.T) {
 	if !strings.Contains(s, `"avg_monthly_spend":0`) {
 		t.Errorf("explicit zero spend must be sent: %s", s)
 	}
+	if strings.Contains(s, "billing") || strings.Contains(s, "registered_at") || strings.Contains(s, "marketing_source") || strings.Contains(s, "status") {
+		t.Errorf("unset billing and signup must be omitted: %s", s)
+	}
+	b, _ = json.Marshal(CompanyInput{ExternalID: "c1", Status: StatusBanned})
+	if s = string(b); !strings.Contains(s, `"status":"banned"`) {
+		t.Errorf("the ban must be sent: %s", s)
+	}
+	b, _ = json.Marshal(CompanyInput{ExternalID: "c1", Billing: &Billing{}})
+	if s = string(b); !strings.Contains(s, `"top_up_count":0`) || !strings.Contains(s, `"last_top_up_at":null`) {
+		t.Errorf("a client who never paid must be sent with explicit empty values: %s", s)
+	}
 	b, _ = json.Marshal(CompanyInput{ExternalID: "c1", Members: []Member{}, Projects: []Project{{ExternalID: "p1"}}})
 	s = string(b)
 	if !strings.Contains(s, `"members":[]`) || !strings.Contains(s, `"services":[]`) {

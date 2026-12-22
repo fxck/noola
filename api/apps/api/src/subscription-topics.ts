@@ -1,5 +1,6 @@
 import { withTenant } from "@repo/db";
 import { recordContactUnsubscribe } from "./broadcast-events.js";
+import { emailOwnersSql } from "./contacts.js";
 
 // Subscription topics — the multi-level layer over the global marketing opt-out (unsubscribe.ts).
 // A topic is a named list a broadcast can be tagged with; a contact opts out per-topic
@@ -109,7 +110,8 @@ export async function getContactSubscriptionState(tenantId: string, contactId: s
   });
 }
 
-/** Opt a contact in/out of ONE topic. Idempotent. Returns false only when the contact is gone. */
+/** Opt a contact in/out of ONE topic, together with every contact that its e-mail moved to. Idempotent.
+ *  Returns false only when the contact is gone. */
 export async function setTopicOptout(tenantId: string, contactId: string, topicId: string, unsubscribed: boolean): Promise<boolean> {
   if (!isUuid(topicId)) return false;
   return withTenant(tenantId, async (c) => {
@@ -117,7 +119,8 @@ export async function setTopicOptout(tenantId: string, contactId: string, topicI
     if (!exists.rowCount) return false;
     if (unsubscribed) {
       await c.query(
-        "INSERT INTO contact_topic_optouts (contact_id, topic_id) VALUES ($1, $2) ON CONFLICT (tenant_id, contact_id, topic_id) DO NOTHING",
+        `INSERT INTO contact_topic_optouts (contact_id, topic_id) SELECT id, $2 FROM contacts WHERE id IN ${emailOwnersSql("$1")}
+         ON CONFLICT (tenant_id, contact_id, topic_id) DO NOTHING`,
         [contactId, topicId],
       );
       // Move the per-broadcast Unsubscribed count on a topic broadcast the contact received
@@ -128,7 +131,7 @@ export async function setTopicOptout(tenantId: string, contactId: string, topicI
         /* swallow: the topic opt-out row above is the authoritative effect */
       }
     } else {
-      await c.query("DELETE FROM contact_topic_optouts WHERE contact_id = $1 AND topic_id = $2", [contactId, topicId]);
+      await c.query(`DELETE FROM contact_topic_optouts WHERE contact_id IN ${emailOwnersSql("$1")} AND topic_id = $2`, [contactId, topicId]);
     }
     return true;
   });

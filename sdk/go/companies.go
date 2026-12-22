@@ -24,8 +24,42 @@ type CompanyInput struct {
 	AvgMonthlySpend *float64
 	// Currency, ISO 4217 (e.g. "EUR"); "" leaves it unchanged.
 	Currency string
+	// Billing is what the client has paid. It replaces the stored billing as a whole; nil leaves it unchanged.
+	Billing *Billing
+	// RegisteredAt is the client's signup in your system; nil leaves it unchanged.
+	RegisteredAt *time.Time
+	// MarketingSource is where the client came from; "" leaves it unchanged.
+	MarketingSource string
+	// Status is StatusActive or StatusBanned; "" leaves it unchanged. Sync a banned client with StatusBanned, because
+	// RemoveCompany would drop its projects.
+	Status   Status
 	Members  []Member
 	Projects []Project
+}
+
+// Status is whether a person or a client may use your system.
+type Status string
+
+const (
+	StatusActive Status = "active"
+	StatusBanned Status = "banned"
+)
+
+// Billing is what a client has paid. Noola derives PaymentStatus from it.
+type Billing struct {
+	FirstTopUpAt *time.Time `json:"first_top_up_at"`
+	// LastTopUpAt is required when TopUpCount isn't 0.
+	LastTopUpAt *time.Time `json:"last_top_up_at"`
+	// TopUpCount is the number of paid top-ups. Zero means that the client never paid.
+	TopUpCount int `json:"top_up_count"`
+	// TotalTopUp is the sum of paid top-ups, without promo credit.
+	TotalTopUp float64 `json:"total_top_up"`
+	// LastSpendAt is when the client last used paid credit. Promo credit doesn't count.
+	LastSpendAt *time.Time `json:"last_spend_at"`
+	AutoTopUp   *bool      `json:"auto_top_up"`
+	// Credit and PromoCredit are the current balances. They can be negative.
+	Credit      *float64 `json:"credit"`
+	PromoCredit *float64 `json:"promo_credit"`
 }
 
 // Member links a person (by their external id — upsert the person first) to the client.
@@ -69,6 +103,18 @@ func (c CompanyInput) MarshalJSON() ([]byte, error) {
 	if c.Currency != "" {
 		m["currency"] = c.Currency
 	}
+	if c.Billing != nil {
+		m["billing"] = c.Billing
+	}
+	if c.RegisteredAt != nil {
+		m["registered_at"] = c.RegisteredAt
+	}
+	if c.MarketingSource != "" {
+		m["marketing_source"] = c.MarketingSource
+	}
+	if c.Status != "" {
+		m["status"] = c.Status
+	}
 	if c.Members != nil {
 		m["members"] = c.Members
 	}
@@ -92,12 +138,17 @@ type Company struct {
 	Name            string   `json:"name"`
 	AvgMonthlySpend *float64 `json:"avg_monthly_spend"`
 	Currency        *string  `json:"currency"`
-	// AccountStatus: "customer" (synced, live), "former" (removed in your system), "other".
-	AccountStatus string           `json:"account_status"`
-	SyncedAt      *time.Time       `json:"synced_at"`
-	SyncRemovedAt *time.Time       `json:"sync_removed_at"`
-	Members       []CompanyMember  `json:"members"`
-	Projects      []CompanyProject `json:"projects"`
+	// AccountStatus: "customer" (synced, live), "banned", "former" (removed in your system), "other".
+	AccountStatus string `json:"account_status"`
+	// PaymentStatus: "paying" (a top-up or paid spend in the last 3 months), "lapsed", "never_paid"; nil until billing is sent.
+	PaymentStatus   *string          `json:"payment_status"`
+	Billing         *Billing         `json:"billing"`
+	RegisteredAt    *time.Time       `json:"registered_at"`
+	MarketingSource *string          `json:"marketing_source"`
+	SyncedAt        *time.Time       `json:"synced_at"`
+	SyncRemovedAt   *time.Time       `json:"sync_removed_at"`
+	Members         []CompanyMember  `json:"members"`
+	Projects        []CompanyProject `json:"projects"`
 }
 
 // CompanyMember is a member as stored (Source "sync" = from the API, "manual" = linked by an agent).

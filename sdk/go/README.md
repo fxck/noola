@@ -47,12 +47,19 @@ A runnable mapping from Zerops-like models is in [`examples/zerops-sync`](exampl
 
 - **People are keyed by your id** (`ExternalID`). With no id match, a Noola contact holding the same
   email and **no** external id yet (a chat visitor, an event lead) adopts your id — that's how leads
-  become customers without duplicates. An email held by a contact with a *different* id is a
-  conflict (`IsConflict`, details in `APIError.Conflict`); nothing is written.
+  become customers without duplicates. A contact whose id was never synced or was removed gets the new
+  id too, so a person who signs up again keeps their history. That needs `EmailVerified: noola.Ptr(true)`,
+  because the new account can read the old conversations. With `EmailVerified: noola.Ptr(false)` only the
+  address and its opt-outs move, and the old history follows once a later sync sends `EmailVerified: noola.Ptr(true)`. An email held by any other contact with an id is a conflict (`IsConflict`, details in `APIError.Conflict`); nothing is written.
+- **Bans**: sync a banned person or client with `Status: noola.StatusBanned` and keep them in the sync.
+  Broadcasts never go to a banned person. `StatusActive` lifts the ban.
 - **Clients are snapshots keyed by your id**, never by name (two clients may share one).
   `Members` / `Projects`: **nil** = leave unchanged (e.g. a spend-only update), **empty** = remove
   all, **non-empty** = exactly this list. Agent-made links in Noola are never touched. Upsert people
   before listing them as members — unknown ids come back in `UnknownMembers`.
+- **Payments**: `Billing` holds a client's top-ups, balances and last paid spend. Noola shows the client as
+  paying (a top-up or paid spend in the last 3 months), lapsed or never paid, and filters audiences by it.
+  Set `TopUpCount: 0` for a client who never paid. A nil `Billing` leaves the stored one unchanged.
 - **Services**: send the *resolved* type as the platform has it (`ubuntu/nodejs@22`,
   `postgresql:ha@16`, `php-nginx@8.4+1.22`, `object-storage`) — the deployed version, not `@latest`.
   Noola derives technology / version / OS / HA mode, and with the Zerops catalog (imported by Noola

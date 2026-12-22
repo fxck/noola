@@ -12,8 +12,11 @@ import (
 // unchanged.
 //
 // Matching: an existing contact with this ExternalID is updated; otherwise a contact holding Email
-// with no external id yet (e.g. a chat-widget visitor, an event lead) gets the id attached. An Email
-// held by a contact with a DIFFERENT external id is a conflict — nothing is written.
+// with no external id yet (e.g. a chat-widget visitor, an event lead) gets the id attached. So does a
+// contact whose external id was never synced or was removed, e.g. after a person signed up again, but
+// only with EmailVerified set to true. With EmailVerified false only the address and its opt-outs move to
+// this contact, and the old one keeps its conversations until a later upsert sets EmailVerified to true. Otherwise an Email held by a contact with another
+// external id is a conflict, and nothing is written.
 type ContactInput struct {
 	ExternalID string `json:"external_id"`
 	Email      string `json:"email,omitempty"`
@@ -22,6 +25,14 @@ type ContactInput struct {
 	// API made (otherwise the result carries the "resubscribe_blocked" warning — see SetSubscription).
 	// nil leaves consent unchanged.
 	Subscribed *bool `json:"subscribed,omitempty"`
+	// RegisteredAt is the person's signup in your system; nil leaves it unchanged.
+	RegisteredAt *time.Time `json:"registered_at,omitempty"`
+	// EmailVerified; nil leaves it unchanged.
+	EmailVerified *bool `json:"email_verified,omitempty"`
+	// SignupApp is the app that the person signed up from; "" leaves it unchanged.
+	SignupApp string `json:"signup_app,omitempty"`
+	// Status is StatusActive or StatusBanned; "" leaves it unchanged. A banned person never gets a broadcast.
+	Status Status `json:"status,omitempty"`
 }
 
 // Contact is a person as Noola holds it.
@@ -34,17 +45,28 @@ type Contact struct {
 	// UnsubscribedSource: "api", "contact" (their own unsubscribe), "agent", "import"; nil while subscribed.
 	UnsubscribedAt     *time.Time `json:"unsubscribed_at"`
 	UnsubscribedSource *string    `json:"unsubscribed_source"`
-	// AccountStatus: "customer" (member of a live synced client), "user" (synced, no client),
+	// AccountStatus: "banned", "customer" (member of a live synced client), "user" (synced, no client),
 	// "former" (removed in your system), "lead" (never synced).
 	AccountStatus string     `json:"account_status"`
 	SyncedAt      *time.Time `json:"synced_at"`
 	SyncRemovedAt *time.Time `json:"sync_removed_at"`
+	RegisteredAt  *time.Time `json:"registered_at"`
+	EmailVerified *bool      `json:"email_verified"`
+	SignupApp     *string    `json:"signup_app"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 // Warning codes a contact upsert may return.
-const WarningResubscribeBlocked = "resubscribe_blocked"
+const (
+	WarningResubscribeBlocked = "resubscribe_blocked"
+	// WarningLeadMerged: a contact that held the email was merged into this one.
+	WarningLeadMerged = "lead_merged"
+	// WarningExternalIDReplaced: the email's contact had an external id that no live account uses, and it got this one.
+	WarningExternalIDReplaced = "external_id_replaced"
+	// WarningEmailMoved: the email moved here from a contact with an unused external id, which keeps its conversations.
+	WarningEmailMoved = "email_moved"
+)
 
 // UpsertContactResult is the outcome of UpsertContact.
 type UpsertContactResult struct {

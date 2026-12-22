@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
-import { Building2, Plus, ArrowLeft, Trash2, Users, Pencil, Upload, ChevronLeft, ChevronRight, Search, Download, X, SlidersHorizontal, ListFilter, Globe, Tag, BadgeCheck, FolderKanban } from "lucide-react";
+import { Building2, Plus, ArrowLeft, Trash2, Users, Pencil, Upload, ChevronLeft, ChevronRight, Search, Download, X, SlidersHorizontal, ListFilter, Globe, Tag, BadgeCheck, FolderKanban, Wallet } from "lucide-react";
 import {
+  type AccountBilling,
   type Company,
   type CompanyDetail,
   type CompanyFilter,
@@ -14,6 +15,7 @@ import {
   deleteCompany,
   importCompaniesCsv,
   formatSpend,
+  formatMoney,
 } from "@/lib/companies";
 import { relativeTime, initials, avatarHue } from "@/lib/tickets";
 import { useLiveRefresh } from "@/lib/realtime-context";
@@ -32,6 +34,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { RowsSkeleton } from "@/components/ui/skeleton";
 import { FactRow, RailSection } from "@/components/ui/rail";
 import { CustomersViewSwitch } from "@/components/customers/view-switch";
+import { BalanceText, PaymentStatusText } from "@/components/customers/payment-facts";
 import {
   useReactTable,
   getCoreRowModel,
@@ -45,11 +48,12 @@ import {
 } from "@tanstack/react-table";
 import { DataTableRT } from "@/components/data-table/data-table-rt";
 import { MultiSelect, type ComboOption } from "@/components/ui/combobox";
-import { EntityCell, StatePill, MetricDrillCell, Checkbox, type PillTone } from "@/components/data-table/cells";
+import { EntityCell, StatePill, MetricDrillCell, DateCell, Checkbox, type PillTone } from "@/components/data-table/cells";
 import { attributeColumns, useAttributeKeys, useHideAttrsByDefault } from "@/components/data-table/attribute-columns";
 import { PageSizeSelect, DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from "@/components/data-table/page-size-select";
 import { usePersistentVisibility, usePersistentNumber, usePersistentOrder } from "@/components/data-table/persist";
 import { FilterBuilder, type BuilderFieldDef } from "@/components/data-table/filter-builder";
+import { CLIENT_FILTER_FIELDS, COMPANY_ACCOUNT_STATUS_FIELD } from "@/components/data-table/account-filter-fields";
 import { type FilterCondition, splitFilterGroups } from "@/components/data-table/types";
 import { cn } from "@/lib/utils";
 
@@ -76,7 +80,10 @@ function HealthPill({ band, score }: { band: HealthBand; score: number }) {
 const HEALTH_TONE: Record<HealthBand, PillTone> = { healthy: "neutral", at_risk: "warning", critical: "danger" };
 const HEALTH_LABEL: Record<HealthBand, string> = { healthy: "Healthy", at_risk: "At risk", critical: "Critical" };
 const ccolHelp = createColumnHelper<Company>();
+const HIDDEN_BY_DEFAULT = { lastTopUp: false, totalTopUp: false, credit: false, promoCredit: false, registered: false, source: false };
+const EMPTY_CELL = <span className="text-muted-foreground">—</span>;
 
+// The id of a sortable column is the sort key that the API gets.
 function buildCompanyColumns(): ColumnDef<Company, any>[] {
   return [
     ccolHelp.display({
@@ -107,6 +114,13 @@ function buildCompanyColumns(): ColumnDef<Company, any>[] {
       meta: { label: "Plan" },
       cell: ({ row }) => (row.original.plan ? <span className="text-muted-foreground">{row.original.plan}</span> : <span className="text-muted-foreground">—</span>),
     }),
+    ccolHelp.accessor((c) => c.payment_status, {
+      id: "payment",
+      header: "Payment",
+      enableSorting: false,
+      meta: { label: "Payment" },
+      cell: ({ row }) => <PaymentStatusText status={row.original.payment_status} />,
+    }),
     ccolHelp.accessor((c) => c.health.band, {
       id: "health",
       header: "Health",
@@ -133,6 +147,60 @@ function buildCompanyColumns(): ColumnDef<Company, any>[] {
         ) : (
           <span className="text-muted-foreground">—</span>
         ),
+    }),
+    ccolHelp.accessor((c) => c.billing?.last_top_up_at ?? null, {
+      id: "lastTopUp",
+      header: "Last top-up",
+      sortDescFirst: true,
+      meta: { label: "Last top-up" },
+      cell: ({ getValue }) => <DateCell iso={getValue()} className="whitespace-nowrap" />,
+    }),
+    ccolHelp.accessor((c) => c.billing?.total_top_up ?? null, {
+      id: "totalTopUp",
+      header: "Total paid",
+      sortDescFirst: true,
+      meta: { label: "Total paid", align: "right" },
+      cell: ({ getValue, row }) => {
+        const v = getValue();
+        return v != null ? <span className="tabular-nums">{formatMoney(v, row.original.currency)}</span> : EMPTY_CELL;
+      },
+    }),
+    ccolHelp.accessor((c) => c.billing?.credit ?? null, {
+      id: "credit",
+      header: "Credit",
+      sortDescFirst: true,
+      meta: { label: "Credit", align: "right" },
+      cell: ({ getValue, row }) => {
+        const v = getValue();
+        return v != null ? <BalanceText amount={v} currency={row.original.currency} /> : EMPTY_CELL;
+      },
+    }),
+    ccolHelp.accessor((c) => c.billing?.promo_credit ?? null, {
+      id: "promoCredit",
+      header: "Promo credit",
+      enableSorting: false,
+      meta: { label: "Promo credit", align: "right" },
+      cell: ({ getValue, row }) => {
+        const v = getValue();
+        return v != null ? <BalanceText amount={v} currency={row.original.currency} /> : EMPTY_CELL;
+      },
+    }),
+    ccolHelp.accessor((c) => c.registered_at, {
+      id: "registered",
+      header: "Registered",
+      sortDescFirst: true,
+      meta: { label: "Registered" },
+      cell: ({ getValue }) => <DateCell iso={getValue()} className="whitespace-nowrap" />,
+    }),
+    ccolHelp.accessor((c) => c.marketing_source, {
+      id: "source",
+      header: "Source",
+      enableSorting: false,
+      meta: { label: "Source" },
+      cell: ({ getValue }) => {
+        const v = getValue();
+        return v ? <span className="block max-w-[14rem] truncate text-muted-foreground" title={v}>{v}</span> : EMPTY_CELL;
+      },
     }),
     ccolHelp.accessor((c) => c.contactCount, {
       id: "contacts",
@@ -214,7 +282,7 @@ export function CompaniesPage() {
   const [pageSize, setPageSize] = usePersistentNumber("noola.pagesize.companies", DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS);
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize });
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
-  const [columnVisibility, setColumnVisibility] = usePersistentVisibility("noola.view.companies", {});
+  const [columnVisibility, setColumnVisibility] = usePersistentVisibility("noola.view.companies", HIDDEN_BY_DEFAULT);
   const [columnOrder, setColumnOrder] = usePersistentOrder("noola.order.companies");
   const [reloadSignal, setReloadSignal] = useState(0);
   const [band, setBand] = useState<HealthBand | "">("");
@@ -286,12 +354,14 @@ export function CompaniesPage() {
   const attrKeys = useAttributeKeys(companies);
   useHideAttrsByDefault(attrKeys, setColumnVisibility);
   const columns = useMemo(() => [...buildCompanyColumns(), ...attributeColumns<Company>(attrKeys)], [attrKeys]);
-  // Filter-builder fields: company columns + one per imported attribute (attr:<key>).
+  // Filter-builder fields: company columns, the account sync's fields + one per imported attribute (attr:<key>).
   const filterFields = useMemo<BuilderFieldDef[]>(
     () => [
       { key: "name", label: "Name", type: "text", icon: Building2 },
       { key: "domain", label: "Domain", type: "text", icon: Globe },
       { key: "plan", label: "Plan", type: "text", icon: Tag },
+      COMPANY_ACCOUNT_STATUS_FIELD,
+      ...CLIENT_FILTER_FIELDS,
       ...attrKeys.map((k): BuilderFieldDef => ({ key: `attr:${k}`, label: k, type: "text", icon: Tag })),
     ],
     [attrKeys],
@@ -807,11 +877,18 @@ function CompanyFacts({ company, onChanged }: { company: CompanyDetail; onChange
             <FactRow label="Account">
               {company.account_status === "customer" ? (
                 <span className="flex items-center gap-1 text-signal-text" title={company.synced_at ? `Synced ${relativeTime(company.synced_at)}` : undefined}>
-                  <BadgeCheck className="size-3.5" /> Customer
+                  <BadgeCheck className="size-3.5" /> Client
                 </span>
+              ) : company.account_status === "banned" ? (
+                <span className="text-destructive">Banned client</span>
               ) : (
-                <span className="text-muted-foreground">Former customer</span>
+                <span className="text-muted-foreground">Former client</span>
               )}
+            </FactRow>
+          )}
+          {company.payment_status && (
+            <FactRow label="Payment">
+              <PaymentStatusText status={company.payment_status} flagLapsed />
             </FactRow>
           )}
           {company.avg_monthly_spend != null && (
@@ -848,6 +925,16 @@ function CompanyFacts({ company, onChanged }: { company: CompanyDetail; onChange
               <span className="min-w-0 truncate tabular-nums">{String(mrrEntry[1])}</span>
             </FactRow>
           )}
+          {company.marketing_source && (
+            <FactRow label="Source">
+              <span className="min-w-0 truncate" title={company.marketing_source}>{company.marketing_source}</span>
+            </FactRow>
+          )}
+          {company.registered_at && (
+            <FactRow label="Registered">
+              <span title={abs(company.registered_at)}>{relativeTime(company.registered_at)}</span>
+            </FactRow>
+          )}
           <FactRow label="Created">
             <span title={abs(company.created_at)}>{relativeTime(company.created_at)}</span>
           </FactRow>
@@ -860,6 +947,8 @@ function CompanyFacts({ company, onChanged }: { company: CompanyDetail; onChange
           </FactRow>
         </dl>
       </div>
+
+      {company.billing && <CompanyBilling billing={company.billing} currency={company.currency} />}
 
       <RailSection id="company.people" icon={Users} title="People" count={company.contacts.length} defaultOpen>
         {company.contacts.length === 0 ? (
@@ -888,6 +977,37 @@ function CompanyFacts({ company, onChanged }: { company: CompanyDetail; onChange
         )}
       </RailSection>
     </>
+  );
+}
+
+function CompanyBilling({ billing: b, currency }: { billing: AccountBilling; currency: string | null }) {
+  const date = (iso: string) => <span title={new Date(iso).toLocaleString()}>{relativeTime(iso)}</span>;
+  return (
+    <RailSection id="company.billing" icon={Wallet} title="Top-ups and credit" defaultOpen>
+      <dl className="flex flex-col">
+        {b.last_top_up_at && <FactRow label="Last top-up">{date(b.last_top_up_at)}</FactRow>}
+        {b.first_top_up_at && <FactRow label="First top-up">{date(b.first_top_up_at)}</FactRow>}
+        <FactRow label="Number of top-ups">
+          <span className="tabular-nums">{b.top_up_count.toLocaleString()}</span>
+        </FactRow>
+        {b.total_top_up != null && (
+          <FactRow label="Total paid">
+            <span className="tabular-nums">{formatMoney(b.total_top_up, currency)}</span>
+          </FactRow>
+        )}
+        {b.credit != null && (
+          <FactRow label="Credit">
+            <BalanceText amount={b.credit} currency={currency} />
+          </FactRow>
+        )}
+        {b.promo_credit != null && (
+          <FactRow label="Promo credit">
+            <BalanceText amount={b.promo_credit} currency={currency} />
+          </FactRow>
+        )}
+        {b.auto_top_up != null && <FactRow label="Auto top-up">{b.auto_top_up ? "On" : "Off"}</FactRow>}
+      </dl>
+    </RailSection>
   );
 }
 

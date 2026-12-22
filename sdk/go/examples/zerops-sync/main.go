@@ -23,8 +23,15 @@ type User struct {
 type ClientAccount struct {
 	ID, Name        string
 	AvgMonthlySpend float64 // average monthly spend, EUR
+	Registered      time.Time
+	TopUps          []TopUp // paid top-ups, oldest first
 	Members         []Membership
 	Projects        []ZProject
+}
+
+type TopUp struct {
+	At     time.Time
+	Amount float64
 }
 
 type Membership struct {
@@ -50,7 +57,9 @@ func loadFromZerops() ([]User, []ClientAccount) {
 	}
 	clients := []ClientAccount{{
 		ID: "c_7h6g5f4e3d2c1b0a9z8y7x", Name: "Acme s.r.o.", AvgMonthlySpend: 320,
-		Members: []Membership{{UserID: users[0].ID, Role: "owner"}, {UserID: users[1].ID, Role: "developer"}},
+		Registered: time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC),
+		TopUps:     []TopUp{{At: time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC), Amount: 500}},
+		Members:    []Membership{{UserID: users[0].ID, Role: "owner"}, {UserID: users[1].ID, Role: "developer"}},
 		Projects: []ZProject{{
 			ID: "p_0q9w8e7r6t5y4u3i2o1p0a", Name: "eshop", Status: "active", AvgMonthlySpend: 250,
 			Services: []ZService{
@@ -77,6 +86,17 @@ func toContacts(users []User) []noola.ContactInput {
 	return out
 }
 
+func toBilling(topUps []TopUp) *noola.Billing {
+	b := &noola.Billing{TopUpCount: len(topUps)}
+	for _, t := range topUps {
+		b.TotalTopUp += t.Amount
+	}
+	if len(topUps) > 0 {
+		b.FirstTopUpAt, b.LastTopUpAt = &topUps[0].At, &topUps[len(topUps)-1].At
+	}
+	return b
+}
+
 func toCompanies(clients []ClientAccount) []noola.CompanyInput {
 	out := make([]noola.CompanyInput, 0, len(clients))
 	for _, cl := range clients {
@@ -98,6 +118,7 @@ func toCompanies(clients []ClientAccount) []noola.CompanyInput {
 		out = append(out, noola.CompanyInput{
 			ExternalID: cl.ID, Name: cl.Name,
 			AvgMonthlySpend: noola.Ptr(cl.AvgMonthlySpend), Currency: "EUR",
+			Billing: toBilling(cl.TopUps), RegisteredAt: &cl.Registered,
 			Members: members, Projects: projects,
 		})
 	}

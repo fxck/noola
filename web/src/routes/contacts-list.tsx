@@ -34,6 +34,7 @@ import {
   SlidersHorizontal,
   Activity,
   BadgeCheck,
+  Ban,
   UserX,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -47,7 +48,9 @@ import {
   deleteContact,
   bulkTagContacts,
   isContactsUnavailable,
+  syncedClients,
 } from "@/lib/contacts";
+import { type PaymentStatus, PAYMENT_STATUS_LABEL } from "@/lib/companies";
 import { contactDisplayName } from "@/lib/contact-display";
 import {
   type Segment,
@@ -65,6 +68,7 @@ import { Menu, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { MultiSelect, type ComboOption } from "@/components/ui/combobox";
 import { Spinner } from "@/components/ui/spinner";
 import { CustomersViewSwitch } from "@/components/customers/view-switch";
+import { PaymentStatusText } from "@/components/customers/payment-facts";
 import { toast } from "@/components/ui/toaster";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ErrorState } from "@/components/ui/error-state";
@@ -106,6 +110,9 @@ function parseSort(s: string | undefined): SortingState {
   }
   return [{ id: "last_seen_at", desc: true }];
 }
+
+// With several clients, the column shows whichever of these statuses comes first.
+const PAYMENT_PRECEDENCE: PaymentStatus[] = ["paying", "lapsed", "never_paid"];
 
 const COLUMNS: ColumnDef<Contact>[] = [
   {
@@ -153,15 +160,20 @@ const COLUMNS: ColumnDef<Contact>[] = [
         >
           {contactDisplayName(row.original)}
         </Link>
-        {/* account sync status — a quiet icon, not a chip (§4): verified customer / former customer */}
+        {/* account sync status as a quiet icon, not a chip (§4): user with a client / banned user / former user */}
         {row.original.account_status === "customer" && (
-          <span title="Customer — synced from your system" className="shrink-0 text-signal-text">
-            <BadgeCheck className="size-3.5" aria-label="Customer" />
+          <span title="This user has a client in your system" className="shrink-0 text-signal-text">
+            <BadgeCheck className="size-3.5" aria-label="User with a client" />
+          </span>
+        )}
+        {row.original.account_status === "banned" && (
+          <span title="This user is banned in your system" className="shrink-0 text-destructive">
+            <Ban className="size-3.5" aria-label="Banned user" />
           </span>
         )}
         {row.original.account_status === "former" && (
-          <span title="Former customer — removed in your system" className="shrink-0 text-muted-foreground">
-            <UserX className="size-3.5" aria-label="Former customer" />
+          <span title="This user was removed from your system" className="shrink-0 text-muted-foreground">
+            <UserX className="size-3.5" aria-label="Former user" />
           </span>
         )}
         {/* marketing opt-out — a quiet icon, not a chip (§4); broadcasts skip them */}
@@ -221,6 +233,22 @@ const COLUMNS: ColumnDef<Contact>[] = [
     },
   },
   {
+    id: "payment",
+    header: "Payment",
+    meta: { label: "Payment" },
+    enableSorting: false,
+    cell: ({ row }) => {
+      const clients = syncedClients(row.original).filter((co) => co.account.payment_status);
+      const status = PAYMENT_PRECEDENCE.find((s) => clients.some((co) => co.account.payment_status === s));
+      const perClient = clients.map((co) => `${co.name}: ${PAYMENT_STATUS_LABEL[co.account.payment_status!]}`).join(", ");
+      return (
+        <span title={clients.length > 1 ? perClient : undefined}>
+          <PaymentStatusText status={status} />
+        </span>
+      );
+    },
+  },
+  {
     id: "plan",
     accessorFn: (c) => c.attributes?.plan ?? "",
     header: "Plan",
@@ -266,7 +294,7 @@ const COLUMNS: ColumnDef<Contact>[] = [
 
 const byName = (a: Segment, b: Segment) => a.name.localeCompare(b.name);
 
-// The account cut, as a first-class chip row: customers / users / leads / former, the users-vs-leads
+// The account cut, as a first-class chip row: users / users without a client / leads / former, the users-vs-leads
 // separation the directory is built on. `account_status` is derived from account-sync provenance,
 // NOT from how a row was created — a LEAD is anyone never synced from the system of record (widget
 // visitor, imported conference contact, someone who emailed in). It is a different axis from the
@@ -275,8 +303,8 @@ const byName = (a: Segment, b: Segment) => a.name.localeCompare(b.name);
 // widget fold on identify, the email match on sync), so nobody has to reconcile two records by hand.
 const ACCOUNT_CHIPS: { value: "" | AccountStatus; label: string }[] = [
   { value: "", label: "All" },
-  { value: "customer", label: "Customers" },
-  { value: "user", label: "Users" },
+  { value: "customer", label: "Users" },
+  { value: "user", label: "No client" },
   { value: "lead", label: "Leads" },
   { value: "former", label: "Former" },
 ];
@@ -352,9 +380,9 @@ export function ContactsPage() {
     pageSize,
   });
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
-  // Column choices persist per table; Signed up ships hidden by default; imported attribute columns
+  // Column choices persist per table; Signed up and Payment ship hidden by default; imported attribute columns
   // are hidden by useHideAttrsByDefault as they're discovered.
-  const [columnVisibility, setColumnVisibility] = usePersistentVisibility("noola.view.contacts", { created_at: false });
+  const [columnVisibility, setColumnVisibility] = usePersistentVisibility("noola.view.contacts", { created_at: false, payment: false });
   const [columnOrder, setColumnOrder] = usePersistentOrder("noola.order.contacts");
 
   const [editing, setEditing] = useState(false);
@@ -820,7 +848,7 @@ export function ContactsPage() {
                 </Menu>
               )}
 
-              {/* account cut — customers / users / leads, the sync-provenance separation */}
+              {/* account cut: users / leads / former, the sync-provenance separation */}
               <div className="inline-flex h-8 items-center rounded-md bg-muted/60 p-0.5 text-xs">
                 {ACCOUNT_CHIPS.map((chip) => (
                   <button

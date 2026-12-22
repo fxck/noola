@@ -40,6 +40,7 @@ import {
   updateContact,
   exportContactData,
   isContactsUnavailable,
+  syncedClients,
 } from "@/lib/contacts";
 import { useAuth } from "@/auth/auth";
 import { fetchCompanies } from "@/lib/companies";
@@ -52,6 +53,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { toast } from "@/components/ui/toaster";
 import { Menu, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { FactRow, RailSection } from "@/components/ui/rail";
+import { PaymentStatusText } from "@/components/customers/payment-facts";
 import { avatarSrc, uploadAvatar } from "@/lib/avatar-upload";
 import { type LoadState } from "@/components/contacts/contact-lib";
 import { cn } from "@/lib/utils";
@@ -531,6 +533,7 @@ function ContactFacts({
   intel: ContactIntel;
   onTagsChange: (tags: string[]) => void;
 }) {
+  const clients = syncedClients(c).filter((co) => co.account.payment_status);
   const attrEntries = Object.entries(c.attributes ?? {});
   const planEntry = attrEntries.find(([k]) => k.toLowerCase() === "plan");
   // Partition attributes into a HIERARCHY instead of one flat gray list:
@@ -570,6 +573,7 @@ function ContactFacts({
               </a>
             </FactRow>
           )}
+          {c.email_verified != null && <FactRow label="E-mail verified">{c.email_verified ? "Yes" : "No"}</FactRow>}
           {/* Company memberships (0111): every company the contact belongs to, primary first,
               each linking to its account page. Falls back to the denormalized name (resolved to
               an id best-effort) for older payloads without a `companies` array. */}
@@ -610,6 +614,18 @@ function ContactFacts({
               )}
             </FactRow>
           ) : null}
+          {clients.length > 0 && (
+            <FactRow label="Payment">
+              <span className="flex min-w-0 flex-col items-end gap-1">
+                {clients.map((co) => (
+                  <span key={co.id} className="flex max-w-full items-baseline gap-1.5">
+                    {clients.length > 1 && <span className="min-w-0 truncate" title={co.name}>{co.name}</span>}
+                    <PaymentStatusText status={co.account.payment_status} flagLapsed />
+                  </span>
+                ))}
+              </span>
+            </FactRow>
+          )}
           {planEntry && (
             <FactRow label="Plan">
               <span className="min-w-0 truncate">{planEntry[1]}</span>
@@ -641,6 +657,16 @@ function ContactFacts({
               <span className="text-muted-foreground">Subscribed</span>
             )}
           </FactRow>
+          {c.signup_app && (
+            <FactRow label="Signup app">
+              <span className="min-w-0 truncate" title={c.signup_app}>{c.signup_app}</span>
+            </FactRow>
+          )}
+          {c.registered_at && (
+            <FactRow label="Registered">
+              <span title={abs(c.registered_at)}>{relativeTime(c.registered_at)}</span>
+            </FactRow>
+          )}
           <FactRow label="Created">
             <span title={abs(c.created_at)}>{relativeTime(c.created_at)}</span>
           </FactRow>

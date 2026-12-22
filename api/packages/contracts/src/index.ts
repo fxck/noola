@@ -1638,6 +1638,13 @@ export const PublicContactInput = z.object({
   email: z.string().trim().email().max(320).optional(),
   name: z.string().trim().max(300).optional(),
   subscribed: z.boolean().optional(),
+  /** Signup in your system. */
+  registered_at: z.string().datetime({ offset: true }).optional(),
+  email_verified: z.boolean().optional(),
+  /** The app that the person signed up from. */
+  signup_app: z.string().trim().max(60).optional(),
+  /** A banned person never gets a broadcast. */
+  status: z.enum(["active", "banned"]).optional(),
 });
 export type PublicContactInput = z.infer<typeof PublicContactInput>;
 
@@ -1680,6 +1687,25 @@ export type PublicTopicInput = z.infer<typeof PublicTopicInput>;
 
 const Money = z.number().finite().min(0).max(1e12);
 
+const SignedMoney = z.number().finite().min(-1e12).max(1e12);
+
+/** What the client has paid. It replaces the stored billing as a whole. */
+export const PublicBillingInput = z.object({
+  first_top_up_at: z.string().datetime({ offset: true }).nullable().default(null),
+  last_top_up_at: z.string().datetime({ offset: true }).nullable().default(null),
+  /** Zero means that the client never paid. */
+  top_up_count: z.number().int().min(0).max(1e9),
+  /** Paid top-ups in total, without promo credit. */
+  total_top_up: Money.default(0),
+  /** When the client last used paid credit, promo credit doesn't count. */
+  last_spend_at: z.string().datetime({ offset: true }).nullable().default(null),
+  auto_top_up: z.boolean().nullable().default(null),
+  credit: SignedMoney.nullable().default(null),
+  promo_credit: SignedMoney.nullable().default(null),
+}).refine((b) => (b.top_up_count > 0) === (b.last_top_up_at !== null), {
+  message: "last_top_up_at is required with a top-up and has to be null without one",
+});
+
 export const PublicServiceInput = z.object({
   /** The service type exactly as the platform has it — the RESOLVED runtime/service type, e.g.
    *  "ubuntu/nodejs@22", "postgresql:ha@16", "php-nginx@8.4+1.22", "object-storage". */
@@ -1711,6 +1737,12 @@ export const PublicCompanyInput = z.object({
   name: z.string().trim().min(1).max(300).optional(),
   avg_monthly_spend: Money.nullable().optional(),
   currency: z.string().trim().length(3).toUpperCase().optional(),
+  billing: PublicBillingInput.optional(),
+  /** Signup in your system. */
+  registered_at: z.string().datetime({ offset: true }).optional(),
+  marketing_source: z.string().trim().max(300).optional(),
+  /** Send a banned client with this status. Removing it would drop its projects. */
+  status: z.enum(["active", "banned"]).optional(),
   members: z.array(PublicCompanyMemberInput).max(2000).optional(),
   projects: z.array(PublicProjectInput).max(1000).optional(),
 });

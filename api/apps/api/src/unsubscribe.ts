@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { withTenant } from "@repo/db";
 import { publicApiBase } from "./env.js";
 import { recordContactUnsubscribe } from "./broadcast-events.js";
-import { optOutSourceSql, type UnsubscribeSource } from "./contacts.js";
+import { optOutSourceSql, type UnsubscribeSource, emailOwnersSql } from "./contacts.js";
 
 // Marketing opt-out — the compliance seam for broadcasts (CAN-SPAM/GDPR). Every broadcast
 // email carries a per-recipient signed unsubscribe URL (footer link + RFC 8058
@@ -97,7 +97,7 @@ export function unsubscribeUrl(tenantId: string, contactId: string, topicId?: st
   return `${publicApiBase()}/u/${token}${q}`;
 }
 
-/** Flip one contact's marketing subscription. `source` records who opted out (0120) — the default
+/** Flip one contact's marketing subscription, and the subscription of every contact that its e-mail moved to. `source` records who opted out (0120) — the default
  *  'contact' is the person themselves (links, one-click, preference center). Returns the contact's email-ish display handle
  *  for the confirmation page, or null when the contact is gone. Idempotent — re-clicking a
  *  link keeps the original opt-out timestamp. */
@@ -112,14 +112,15 @@ export async function setSubscription(
       ? await c.query(
           `UPDATE contacts SET unsubscribed_source = ${optOutSourceSql("$2")},
                   unsubscribed_at = COALESCE(unsubscribed_at, now())
-            WHERE id = $1 RETURNING email, name`,
+            WHERE id IN ${emailOwnersSql("$1")} RETURNING id, email, name`,
           [contactId, source],
         )
       : await c.query(
-          "UPDATE contacts SET unsubscribed_at = NULL, unsubscribed_source = NULL WHERE id = $1 RETURNING email, name",
+          `UPDATE contacts SET unsubscribed_at = NULL, unsubscribed_source = NULL WHERE id IN ${emailOwnersSql("$1")} RETURNING id, email, name`,
           [contactId],
         );
-    if (!r.rowCount) return null;
+    const own = (r.rows as { id: string; email: string | null; name: string }[]).find((x) => x.id === contactId);
+    if (!own) return null;
     // Reflect the opt-out onto the broadcast that most likely prompted it, so the per-broadcast
     // Unsubscribed count moves (best-effort — analytics must never fail the compliance opt-out).
     if (unsubscribed) {
@@ -129,6 +130,6 @@ export async function setSubscription(
         /* swallow: the contact-level opt-out above is the authoritative effect */
       }
     }
-    return r.rows[0] as { email: string | null; name: string };
+    return { email: own.email ?? (r.rows as { email: string | null }[]).find((x) => x.email)?.email ?? null, name: own.name };
   });
 }

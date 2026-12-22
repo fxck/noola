@@ -60,6 +60,8 @@ export interface TicketRow {
   /** Derived (list/detail): the contact's last_seen_at is within the 3-min online window. Drives the
    *  inbox presence dot so it matches the contacts list/detail. */
   contact_online: boolean;
+  /** The contact is banned in the system of record. */
+  contact_banned: boolean;
   /** The contact's PRIMARY company (account), hydrated via contacts.company_id — row/rail context. */
   company_id: string | null;
   company_name: string | null;
@@ -96,6 +98,7 @@ const TICKET_COLS = `t.id, t.subject, t.status, t.channel_type, t.external_chann
                  WHERE tem.tenant_id = t.tenant_id AND tem.id = t.team_id) AS team_name,
               t.contact_id, co.name AS contact_name, co.email AS contact_email, co.avatar_url AS contact_avatar_url,
               (co.last_seen_at IS NOT NULL AND co.last_seen_at > now() - interval '3 minutes') AS contact_online,
+              (co.banned_at IS NOT NULL) AS contact_banned,
               co.company_id,
               (SELECT cp.name FROM companies cp
                  WHERE cp.tenant_id = t.tenant_id AND cp.id = co.company_id) AS company_name,

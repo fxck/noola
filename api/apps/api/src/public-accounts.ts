@@ -2,7 +2,9 @@ import { withTenant } from "@repo/db";
 import type { PoolClient } from "pg";
 import { PublicCompanyInput, type PublicTechnologyCatalogInput } from "@repo/contracts";
 import { repinPrimary, removeSyncMemberships } from "./public-contacts.js";
-import { companyAccountStatusSql, type AccountStatus } from "./companies.js";
+import {
+  billingJsonSql, companyAccountStatusSql, paymentStatusSql, type AccountStatus, type CompanyBilling, type PaymentStatus,
+} from "./account-fields.js";
 import { parseServiceType } from "./service-type.js";
 import { versionStatusSql } from "./tech-status.js";
 
@@ -33,6 +35,11 @@ export interface PublicCompany {
   avg_monthly_spend: number | null;
   currency: string | null;
   account_status: AccountStatus;
+  /** Null until billing is sent. */
+  payment_status: PaymentStatus | null;
+  billing: CompanyBilling | null;
+  registered_at: string | null;
+  marketing_source: string | null;
   synced_at: string | null;
   sync_removed_at: string | null;
   members: { external_id: string | null; email: string | null; name: string; role: string; source: string }[];
@@ -58,7 +65,8 @@ const num = (v: unknown): number | null => (v == null ? null : Number(v));
 async function readCompany(c: PoolClient, id: string): Promise<PublicCompany> {
   const co = (await c.query(
     `SELECT id, external_id, name, avg_monthly_spend, currency, synced_at, sync_removed_at,
-            ${companyAccountStatusSql("companies")} AS account_status
+            registered_at, marketing_source, ${companyAccountStatusSql("companies")} AS account_status,
+            ${paymentStatusSql("companies")} AS payment_status, ${billingJsonSql("companies")} AS billing
        FROM companies WHERE id = $1`,
     [id],
   )).rows[0];
@@ -84,6 +92,10 @@ async function readCompany(c: PoolClient, id: string): Promise<PublicCompany> {
     avg_monthly_spend: num(co.avg_monthly_spend),
     currency: co.currency ?? null,
     account_status: co.account_status,
+    payment_status: co.payment_status ?? null,
+    billing: co.billing ?? null,
+    registered_at: iso(co.registered_at),
+    marketing_source: co.marketing_source ?? null,
     synced_at: iso(co.synced_at),
     sync_removed_at: iso(co.sync_removed_at),
     members: members.rows.map((m) => ({ external_id: m.external_id, email: m.email, name: m.name, role: m.role, source: m.source })),
@@ -96,25 +108,45 @@ async function readCompany(c: PoolClient, id: string): Promise<PublicCompany> {
 /** Apply one company snapshot on the caller's transaction. */
 async function syncCompany(c: PoolClient, input: PublicCompanyInput, aliases: Map<string, string>): Promise<CompanySyncResult> {
   const found = await c.query(`SELECT id FROM companies WHERE external_id = $1 LIMIT 1`, [input.external_id]);
+  const b = input.billing;
+  const details = [
+    input.registered_at ?? null, input.marketing_source || null, b?.first_top_up_at ?? null, b?.last_top_up_at ?? null,
+    b?.top_up_count ?? null, b?.total_top_up ?? null, b?.last_spend_at ?? null, b?.auto_top_up ?? null, b?.credit ?? null, b?.promo_credit ?? null,
+    input.status ?? null,
+  ];
   let id: string;
   const created = !found.rowCount;
   if (created) {
     const ins = await c.query(
-      `INSERT INTO companies (tenant_id, name, external_id, avg_monthly_spend, currency, synced_at)
-       VALUES (current_tenant(), $1, $2, $3, $4, now()) RETURNING id`,
-      [input.name ?? input.external_id, input.external_id, input.avg_monthly_spend ?? null, input.currency ?? null],
+      `INSERT INTO companies (tenant_id, name, external_id, avg_monthly_spend, currency, registered_at, marketing_source, first_top_up_at,
+                              last_top_up_at, top_up_count, total_top_up, last_spend_at, auto_top_up, credit, promo_credit, banned_at, synced_at)
+       VALUES (current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+               CASE WHEN $15::text = 'banned' THEN now() END, now()) RETURNING id`,
+      [input.name ?? input.external_id, input.external_id, input.avg_monthly_spend ?? null, input.currency ?? null, ...details],
     );
     id = ins.rows[0].id as string;
   } else {
     id = found.rows[0].id as string;
+    const billing = (column: string, param: string) => `${column} = CASE WHEN $6::boolean THEN ${param} ELSE ${column} END`;
     await c.query(
       `UPDATE companies SET
          name = COALESCE($2, name),
          avg_monthly_spend = CASE WHEN $3::boolean THEN $4::numeric ELSE avg_monthly_spend END,
          currency = COALESCE($5, currency),
+         registered_at = COALESCE($7, registered_at),
+         marketing_source = COALESCE($8, marketing_source),
+         ${billing("first_top_up_at", "$9::timestamptz")},
+         ${billing("last_top_up_at", "$10::timestamptz")},
+         ${billing("top_up_count", "$11::int")},
+         ${billing("total_top_up", "$12::numeric")},
+         ${billing("last_spend_at", "$13::timestamptz")},
+         ${billing("auto_top_up", "$14::boolean")},
+         ${billing("credit", "$15::numeric")},
+         ${billing("promo_credit", "$16::numeric")},
+         banned_at = CASE $17::text WHEN 'banned' THEN COALESCE(banned_at, now()) WHEN 'active' THEN NULL ELSE banned_at END,
          synced_at = now(), sync_removed_at = NULL, updated_at = now()
        WHERE id = $1`,
-      [id, input.name ?? null, input.avg_monthly_spend !== undefined, input.avg_monthly_spend ?? null, input.currency ?? null],
+      [id, input.name ?? null, input.avg_monthly_spend !== undefined, input.avg_monthly_spend ?? null, input.currency ?? null, b !== undefined, ...details],
     );
     // Keep members' denormalized primary-company label in step with a rename.
     if (input.name) {
@@ -329,13 +361,14 @@ export interface TechnologyVersionUsage {
 }
 
 /** Usage per technology version across live synced companies (removed companies' projects are
- *  already gone). The data behind the Technologies overview. */
+ *  already gone, banned ones keep theirs and are left out here). The data behind the Technologies overview. */
 export async function technologyOverview(tenantId: string): Promise<TechnologyVersionUsage[]> {
   return withTenant(tenantId, async (c) => {
     const r = await c.query(
       `WITH used AS (
          SELECT s.technology, s.version, s.id AS service_id, p.id AS project_id, p.company_id, p.avg_monthly_spend
            FROM project_services s JOIN company_projects p ON p.tenant_id = s.tenant_id AND p.id = s.project_id
+             JOIN companies co ON co.tenant_id = p.tenant_id AND co.id = p.company_id AND co.banned_at IS NULL
        ),
        per_project AS (SELECT DISTINCT technology, version, project_id, avg_monthly_spend FROM used),
        g AS (

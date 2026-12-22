@@ -57,6 +57,8 @@ export interface FilterFieldDef {
    *  unsubscribed_at timestamp: "Subscription is unsubscribed", not
    *  "Subscription has any value". */
   opLabels?: Partial<Record<FilterOp, string>>;
+  /** Known values. A condition on one of them shows its label. */
+  options?: { value: string; label: string }[];
 }
 
 /** A live filter condition. `field` is the RESOLVED target sent to the API: a core
@@ -102,6 +104,11 @@ export const OP_LABEL: Record<FilterOp, string> = {
 /** Ops that carry no value input (existence checks). */
 export const VALUELESS_OPS: ReadonlySet<FilterOp> = new Set<FilterOp>(["exists", "not_exists"]);
 
+/** A condition's value as people read it, e.g. "Never paid" for `never_paid`. */
+export function conditionValue(value: string | undefined, def: FilterFieldDef | undefined): string {
+  return def?.options?.find((o) => o.value === value)?.label ?? value ?? "";
+}
+
 /** Human label for a live condition, e.g. `Plan is "Enterprise"` or `Company is set`. */
 export function conditionLabel(cond: FilterCondition, fields: FilterFieldDef[]): ReactNode {
   const isAttr = cond.field.startsWith("attr:");
@@ -110,7 +117,7 @@ export function conditionLabel(cond: FilterCondition, fields: FilterFieldDef[]):
   const name = isAttr ? cond.field.slice(5) : isEvent ? cond.field.slice(6) : def?.label ?? cond.field;
   const op =
     def?.opLabels?.[cond.op] ?? (isEvent ? EVENT_OP_LABEL[cond.op] : undefined) ?? OP_LABEL[cond.op];
-  const val = VALUELESS_OPS.has(cond.op) ? "" : ` “${cond.value ?? ""}”`;
+  const val = VALUELESS_OPS.has(cond.op) ? "" : ` “${conditionValue(cond.value, def)}”`;
   return (
     <>
       <span className="font-medium text-foreground">{name}</span> <span className="text-muted-foreground">{op}</span>
