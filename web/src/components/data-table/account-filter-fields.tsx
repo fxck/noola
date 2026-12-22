@@ -9,6 +9,7 @@ import {
   CreditCard,
   FolderKanban,
   Gift,
+  KeyRound,
   MailCheck,
   Megaphone,
   Receipt,
@@ -19,14 +20,14 @@ import {
 } from "lucide-react";
 import type { BuilderFieldDef } from "@/components/data-table/filter-builder";
 import type { FilterOp } from "@/components/data-table/types";
-import { COMPANY_ACCOUNT_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/companies";
+import { CLIENT_ACCESS_LABEL, CLIENT_ROLE_LABEL, COMPANY_ACCOUNT_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/companies";
 import { ACCOUNT_STATUS_LABEL, fetchContactTags } from "@/lib/contacts";
 import { fetchTechnologyUsage, compareVersionsDesc, type TechnologyVersionUsage } from "@/lib/technologies";
 
 // Filter-builder fields over synced client accounts (account sync, 0121), shared by the contacts
 // directory and the broadcast composer so a segment means the same thing in both. Technology
-// fields are minted from what's actually in use (GET /technologies): `tech:<key>` with version
-// ops, suggesting the versions in use. A `Role is …` condition in the same row scopes the account
+// fields are built from what's actually in use (GET /technologies): `tech:<key>` with version
+// ops, suggesting the versions in use. A `Role is …` or `Access includes …` condition in the same row scopes the account
 // conditions to that membership (server-side), e.g. "Role is owner AND PostgreSQL version < 16".
 
 const TECH_OPS: FilterOp[] = ["exists", "not_exists", "lt", "gt", "is", "is_not"];
@@ -95,7 +96,14 @@ export const SYNCED_CONTACT_FILTER_FIELDS: BuilderFieldDef[] = [
     icon: MailCheck,
   },
   { key: "signup_app", label: "Signup app", type: "text", ops: ["is", "is_not"], icon: AppWindow },
-  { key: "company_role", label: "Role at client", type: "text", ops: ["is", "is_not", "exists", "not_exists"], icon: Briefcase },
+  { key: "company_role", label: "Role at client", ...choice(CLIENT_ROLE_LABEL), ops: ["is", "is_not", "exists", "not_exists"], icon: Briefcase },
+  {
+    key: "company_permission",
+    label: "Access at client",
+    ...choice(CLIENT_ACCESS_LABEL),
+    opLabels: { is: "includes", is_not: "doesn't include" },
+    icon: KeyRound,
+  },
   ...CLIENT_FILTER_FIELDS,
 ];
 

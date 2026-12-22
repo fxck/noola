@@ -67,9 +67,19 @@ type Member struct {
 	ExternalID string `json:"external_id"`
 	// Role, e.g. "owner", "admin", "developer" — filterable in Noola audiences.
 	Role string `json:"role,omitempty"`
+	// Permissions is what the person may do in the client, e.g. PermissionViewFinances. Filterable in Noola audiences.
+	// A non-nil list replaces the stored one, so send an empty list to clear it. nil leaves it unchanged.
+	Permissions []string `json:"permissions"`
 	// JoinedAt is when the person joined the client. The person's oldest membership becomes their primary company.
 	JoinedAt *time.Time `json:"joined_at,omitempty"`
 }
+
+// Permissions that Noola audiences offer as filter options.
+const (
+	PermissionViewFinances   = "view_finances"
+	PermissionEditFinances   = "edit_finances"
+	PermissionCreateProjects = "create_projects"
+)
 
 // Project is one of the client's projects with its FULL service list.
 type Project struct {
@@ -153,11 +163,12 @@ type Company struct {
 
 // CompanyMember is a member as stored (Source "sync" = from the API, "manual" = linked by an agent).
 type CompanyMember struct {
-	ExternalID *string `json:"external_id"`
-	Email      *string `json:"email"`
-	Name       string  `json:"name"`
-	Role       string  `json:"role"`
-	Source     string  `json:"source"`
+	ExternalID  *string  `json:"external_id"`
+	Email       *string  `json:"email"`
+	Name        string   `json:"name"`
+	Role        string   `json:"role"`
+	Permissions []string `json:"permissions"`
+	Source      string   `json:"source"`
 }
 
 // CompanyProject is a project as stored, with its parsed services.

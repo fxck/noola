@@ -96,6 +96,7 @@ export interface ContactCompany {
   is_primary: boolean;
   /** Role label on the membership (e.g. "owner"), set by the account sync. */
   role?: string;
+  permissions?: string[];
   /** "sync" = owned by the account sync (replaced on each sync); "manual" = linked by hand. */
   source?: string;
   /** Null for a company that was never synced. */

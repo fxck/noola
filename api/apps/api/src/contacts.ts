@@ -156,7 +156,7 @@ const DERIVED_COLS = `${COLS}, last_seen_at,
   (last_seen_at IS NOT NULL AND last_seen_at > now() - interval '3 minutes') AS online,
   COALESCE((
     SELECT json_agg(json_build_object('id', co.id, 'name', co.name, 'is_primary', cc.is_primary,
-                                      'role', cc.role, 'source', cc.source, 'account', ${companyAccountJsonSql("co")})
+                                      'role', cc.role, 'permissions', cc.permissions, 'source', cc.source, 'account', ${companyAccountJsonSql("co")})
              ORDER BY cc.is_primary DESC, co.name ASC)
       FROM contact_companies cc
       JOIN companies co ON co.tenant_id = cc.tenant_id AND co.id = cc.company_id
@@ -184,28 +184,47 @@ const DATE_FIELDS = new Set(["created_at", "updated_at", "unsubscribed_at", "reg
  *  the shared params array. Unknown fields / incomplete value-ops are skipped (the schema
  *  validates shape upstream; this is the last-line safety). Attribute keys are always bound
  *  as params — never interpolated — so free-form keys can't inject. */
-/** Per-group context: `company_role is X` conditions in the same AND group, folded into every
+/** Per-group context: `company_role is X` and `company_permission is X` conditions in the same AND group, folded into every
  *  account condition (tech / spend / project count) so they're evaluated on the SAME membership —
  *  "owners of clients running PostgreSQL 13", not "an owner of anything who is in some client
  *  running PostgreSQL 13". */
 interface ConditionCtx {
   roles?: string[];
+  permissions?: string[];
 }
 
-function rolesOf(conds: ContactFilterCondition[] | undefined): string[] {
-  return (conds ?? []).filter((c) => c.field === "company_role" && c.op === "is" && c.value).map((c) => c.value as string);
+function valuesOf(conds: ContactFilterCondition[] | undefined, field: string): string[] {
+  return (conds ?? []).filter((c) => c.field === field && c.op === "is" && c.value?.trim()).map((c) => (c.value as string).trim().toLowerCase());
+}
+
+function scopeOf(conds: ContactFilterCondition[] | undefined): ConditionCtx {
+  return { roles: valuesOf(conds, "company_role"), permissions: valuesOf(conds, "company_permission") };
 }
 
 const VERSION_RE = /^[0-9]+(\.[0-9]+)*$/;
 
 /** A contact's LIVE account memberships: sync-owned links to synced companies that are neither removed nor banned
- *  (aliases acc_m / acc_co). `rolesParam` restricts to the group's roles. */
-function membershipFrom(rolesParam: string | null): string {
+ *  (aliases acc_m / acc_co). `scope` restricts them to the group's roles and permissions, see scopeSql. */
+function membershipFrom(scope = ""): string {
   return `contact_companies acc_m
       JOIN companies acc_co ON acc_co.tenant_id = acc_m.tenant_id AND acc_co.id = acc_m.company_id
      WHERE acc_m.contact_id = contacts.id AND acc_m.source = 'sync'
        AND acc_co.synced_at IS NOT NULL AND acc_co.sync_removed_at IS NULL AND acc_co.banned_at IS NULL
-       ${rolesParam ? `AND lower(acc_m.role) = ANY(${rolesParam}::text[])` : ""}`;
+       ${scope}`;
+}
+
+/** A membership in scope has one of the group's roles and every one of its permissions. */
+function scopeSql(roles: string[] | undefined, permissions: string[] | undefined, params: unknown[]): string {
+  let sql = "";
+  if (roles?.length) {
+    params.push(roles);
+    sql += ` AND lower(acc_m.role) = ANY($${params.length}::text[])`;
+  }
+  if (permissions?.length) {
+    params.push(permissions);
+    sql += ` AND acc_m.permissions @> $${params.length}::text[]`;
+  }
+  return sql;
 }
 
 /** Account conditions (0121): technology usage/version, EOL usage, role, and the client's account fields (spend, payments,
@@ -218,22 +237,27 @@ function compileAccountCondition(
 ): boolean {
   const { field, op } = cond;
   const value = (cond.value ?? "").trim();
-  if (!field.startsWith("tech:") && field !== "tech_eol" && field !== "company_role" && !isAccountField(field)) return false;
+  if (!field.startsWith("tech:") && field !== "tech_eol" && field !== "company_role" && field !== "company_permission" && !isAccountField(field)) {
+    return false;
+  }
 
-  const rolesParam = (): string | null => {
-    if (!ctx.roles?.length || field === "company_role") return null;
-    params.push(ctx.roles.map((r) => r.toLowerCase()));
-    return `$${params.length}`;
-  };
+  // Role conditions and negated permission conditions skip their own kind, so that "is_not" looks past its own value.
+  // Positive permission conditions keep it, so that all of a group's permissions hold on one membership.
+  const scopeParam = (): string =>
+    scopeSql(
+      field === "company_role" ? undefined : ctx.roles,
+      field === "company_permission" && op !== "is" ? undefined : ctx.permissions,
+      params,
+    );
   const exists = (body: string, negate = false) => clauses.push(`${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM ${body})`);
-  const services = (rp: string | null) => `${membershipFrom(rp).replace(/WHERE/, `JOIN company_projects acc_p ON acc_p.tenant_id = acc_co.tenant_id AND acc_p.company_id = acc_co.id
+  const services = (rp: string) => `${membershipFrom(rp).replace(/WHERE/, `JOIN company_projects acc_p ON acc_p.tenant_id = acc_co.tenant_id AND acc_p.company_id = acc_co.id
       JOIN project_services acc_s ON acc_s.tenant_id = acc_p.tenant_id AND acc_s.project_id = acc_p.id
      WHERE`)}`;
 
   if (field.startsWith("tech:")) {
     const tech = field.slice(5).trim().toLowerCase();
     if (!tech) return true;
-    const rp = rolesParam();
+    const rp = scopeParam();
     params.push(tech);
     const techPred = `acc_s.technology = $${params.length}`;
     if (op === "exists" || op === "not_exists") {
@@ -257,7 +281,7 @@ function compileAccountCondition(
 
   if (field === "tech_eol") {
     if (op !== "exists" && op !== "not_exists") return true;
-    const rp = rolesParam();
+    const rp = scopeParam();
     // Same lifecycle resolution as the Technologies overview (tech-status.ts): with the Zerops
     // catalog, a version the schemas no longer offer counts as EOL.
     exists(`${services(rp)} AND ${versionStatusSql("acc_s")} = 'eol'`, op === "not_exists");
@@ -265,18 +289,27 @@ function compileAccountCondition(
   }
 
   if (field === "company_role") {
+    const scope = scopeParam();
     if (op === "exists" || op === "not_exists") {
-      exists(`${membershipFrom(null)} AND acc_m.role <> ''`, op === "not_exists");
+      exists(`${membershipFrom(scope)} AND acc_m.role <> ''`, op === "not_exists");
     } else if ((op === "is" || op === "is_not") && value) {
       params.push(value);
-      exists(`${membershipFrom(null)} AND lower(acc_m.role) = lower($${params.length})`, op === "is_not");
+      exists(`${membershipFrom(scope)} AND lower(acc_m.role) = lower($${params.length})`, op === "is_not");
     }
+    return true;
+  }
+
+  if (field === "company_permission") {
+    if ((op !== "is" && op !== "is_not") || !value) return true;
+    const scope = scopeParam();
+    params.push(value.toLowerCase());
+    exists(`${membershipFrom(scope)} AND $${params.length} = ANY(acc_m.permissions)`, op === "is_not");
     return true;
   }
 
   const pred = accountPredicate(field, op, value, "acc_co", params);
   if (!pred) return true;
-  const clients = membershipFrom(rolesParam());
+  const clients = membershipFrom(scopeParam());
   if (pred.negate) exists(clients);
   exists(`${clients} AND ${pred.sql}`, pred.negate);
   return true;
@@ -482,7 +515,7 @@ export function buildContactWhere(filters: ListFilters = {}): { clauses: string[
     }
   }
   // The filter-builder conditions (AND-combined with the simple params above).
-  const topCtx: ConditionCtx = { roles: rolesOf(filters.conditions) };
+  const topCtx: ConditionCtx = scopeOf(filters.conditions);
   for (const cond of filters.conditions ?? []) {
     compileCondition(cond, clauses, params, topCtx);
   }
@@ -497,7 +530,11 @@ export function buildContactWhere(filters: ListFilters = {}): { clauses: string[
     const groupClauses: string[] = [];
     // A group's roles fold into its own account conditions (and the top-level roles still apply,
     // the flat conditions AND with every group).
-    const groupCtx: ConditionCtx = { roles: [...(topCtx.roles ?? []), ...rolesOf(group)] };
+    const groupScope = scopeOf(group);
+    const groupCtx: ConditionCtx = {
+      roles: [...(topCtx.roles ?? []), ...(groupScope.roles ?? [])],
+      permissions: [...(topCtx.permissions ?? []), ...(groupScope.permissions ?? [])],
+    };
     for (const cond of group) compileCondition(cond, groupClauses, params, groupCtx);
     if (!groupClauses.length) continue;
     if (skipFormer && !asksForFormer(group)) groupClauses.push(notFormer);

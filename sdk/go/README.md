@@ -30,7 +30,7 @@ report, err := client.Sync(ctx,
     },
     []noola.CompanyInput{{
         ExternalID: acc.ID, Name: acc.Name, AvgMonthlySpend: noola.Ptr(acc.Spend), Currency: "EUR",
-        Members:  []noola.Member{{ExternalID: user.ID, Role: "owner"}},
+        Members:  []noola.Member{{ExternalID: user.ID, Role: "owner", Permissions: []string{noola.PermissionViewFinances, noola.PermissionEditFinances}}},
         Projects: []noola.Project{{
             ExternalID: p.ID, Name: p.Name, AvgMonthlySpend: noola.Ptr(p.Spend),
             Services: []noola.Service{{Type: "ubuntu/nodejs@22", Hostname: "app"}, {Type: "postgresql:ha@16", Hostname: "db"}},

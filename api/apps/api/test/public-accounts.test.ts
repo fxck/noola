@@ -192,6 +192,44 @@ async function main() {
     check("broadcast preview compiles the tech filter", preview.total === 1 && preview.reachable.email === 1);
   }
 
+  // ---- member permissions: stored, filtered, scoped to the same membership ----
+  {
+    const who = async (...conditions: { field: string; op: string; value?: string }[]) =>
+      (await listContacts(A, { q: "pa-", conditions: conditions as never })).contacts.map((c) => c.external_id).sort().join(",");
+    const c1 = await publicSyncCompany(A, { external_id: "pa-c1", members: [
+      { external_id: "pa-u1", role: "owner", permissions: ["View_Finances", "edit_finances", "edit_finances"] },
+    ] });
+    await publicSyncCompany(A, { external_id: "pa-c2", members: [{ external_id: "pa-u1", role: "admin", permissions: ["create_projects"] }] });
+    const stored = c1.company.members.find((m) => m.external_id === "pa-u1");
+    check("permissions are stored lower-cased and once", [...(stored?.permissions ?? [])].sort().join(",") === "edit_finances,view_finances");
+    check("access includes edit_finances", (await who({ field: "company_permission", op: "is", value: "edit_finances" })) === "pa-u1");
+    check("access + tech on the SAME membership: finances at a php client → none",
+      (await who({ field: "company_permission", op: "is", value: "edit_finances" }, { field: "tech:php-nginx", op: "exists" })) === "");
+    check("access + tech on the same membership: create projects at a php client → u1",
+      (await who({ field: "company_permission", op: "is", value: "create_projects" }, { field: "tech:php-nginx", op: "exists" })) === "pa-u1");
+    check("role + access on the same membership: admin with finances → none",
+      (await who({ field: "company_role", op: "is", value: "admin" }, { field: "company_permission", op: "is", value: "edit_finances" })) === "");
+    check("role + access on the same membership: owner with finances → u1",
+      (await who({ field: "company_role", op: "is", value: "owner" }, { field: "company_permission", op: "is", value: "edit_finances" })) === "pa-u1");
+    check("two permissions must be on one membership: view finances + create projects → none",
+      (await who({ field: "company_permission", op: "is", value: "view_finances" }, { field: "company_permission", op: "is", value: "create_projects" })) === "");
+    check("two permissions on one membership: view + edit finances → u1",
+      (await who({ field: "company_permission", op: "is", value: "view_finances" }, { field: "company_permission", op: "is", value: "edit_finances" })) === "pa-u1");
+    check("access doesn't include edit_finances excludes a person who has it in some client",
+      !(await who({ field: "company_permission", op: "is_not", value: "edit_finances" })).includes("pa-u1"));
+    const u1 = (await listContacts(A, { q: "pa-u1@" })).contacts[0];
+    check("a contact's clients carry the permissions",
+      (u1?.companies ?? []).some((co) => (co as { permissions?: string[] }).permissions?.includes("create_projects")));
+    await publicSyncCompany(A, { external_id: "pa-c1", members: [{ external_id: "pa-u1", role: "owner" }] });
+    check("permissions omitted → unchanged", (await who({ field: "company_permission", op: "is", value: "edit_finances" })) === "pa-u1");
+    await publicSyncCompany(A, { external_id: "pa-c2", members: [{ external_id: "pa-u1", role: "admin", permissions: [] }] });
+    check("an empty list clears them", (await who({ field: "company_permission", op: "is", value: "create_projects" })) === "");
+    const preview = await previewSegment(A, { q: "pa-", conditions: [
+      { field: "company_permission", op: "is", value: "edit_finances" }, { field: "company.avg_monthly_spend", op: "gt", value: "100" },
+    ] as never });
+    check("broadcast preview compiles the access filter", preview.total === 1);
+  }
+
   // ---- Zerops catalog import: unlisted in-use versions are EOL ----
   {
     const types = [
