@@ -172,7 +172,7 @@ async function main() {
   check("replace is upsert (same forum keeps one row)", again.length === 1 && again[0].id === bindings[0].id);
 
   // ── matchesMirrorFilter units ───────────────────────────────────────────────
-  const base = { id: "x", subject: "s", status: "open", priority: "urgent", tags: ["billing"], topic: "bug", team_id: null, channel_type: "email", contact_name: null, contact_email: null };
+  const base = { id: "x", subject: "s", status: "open", priority: "urgent", tags: ["billing"], topic: "bug", team_id: null, channel_type: "email", outbound_pending: false, contact_name: null, contact_email: null };
   check("filter: empty matches all", matchesMirrorFilter(base, {}));
   check("filter: priority match", matchesMirrorFilter(base, { priorities: ["urgent"] }));
   check("filter: priority miss", !matchesMirrorFilter(base, { priorities: ["low"] }));
@@ -180,6 +180,7 @@ async function main() {
   check("filter: topic match", matchesMirrorFilter(base, { topics: ["bug"] }));
   check("filter: channel miss", !matchesMirrorFilter(base, { channels: ["widget"] }));
   check("filter: discord-origin never mirrors", !matchesMirrorFilter({ ...base, channel_type: "discord" }, {}));
+  check("filter: a broadcast conversation without a reply never mirrors", !matchesMirrorFilter({ ...base, outbound_pending: true }, {}));
 
   // ── D1: auto-mirror on filter match ────────────────────────────────────────
   const t1 = await mintTicket("auto", "normal");
