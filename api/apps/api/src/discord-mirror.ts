@@ -170,6 +170,7 @@ interface TicketBrief {
   topic: string | null;
   team_id: string | null;
   channel_type: string;
+  outbound_pending: boolean;
   contact_name: string | null;
   contact_email: string | null;
   contact_external_id: string | null;
@@ -179,7 +180,7 @@ interface TicketBrief {
 async function loadTicketBrief(tenantId: string, ticketId: string): Promise<TicketBrief | null> {
   return withTenant(tenantId, async (c) => {
     const r = await c.query(
-      `SELECT t.id, t.subject, t.status, t.priority, t.tags, t.topic, t.team_id, t.channel_type,
+      `SELECT t.id, t.subject, t.status, t.priority, t.tags, t.topic, t.team_id, t.channel_type, t.outbound_pending,
               ct.name AS contact_name, ct.email AS contact_email,
               ct.external_id AS contact_external_id, ct.company AS contact_company
          FROM tickets t
@@ -193,9 +194,10 @@ async function loadTicketBrief(tenantId: string, ticketId: string): Promise<Tick
 
 /** Does the ticket match a binding's filter? Empty/absent facets match everything; a listed facet
  *  requires membership (tags: ANY overlap). Discord-origin tickets never auto-mirror — the team is
- *  already in Discord for those. */
+ *  already in Discord for those. An `outbound_pending` conversation waits for the customer's reply. */
 export function matchesMirrorFilter(t: TicketBrief, f: MirrorFilter): boolean {
   if (t.channel_type === "discord") return false;
+  if (t.outbound_pending) return false;
   if (f.channels?.length && !f.channels.includes(t.channel_type)) return false;
   if (f.priorities?.length && !f.priorities.includes(t.priority)) return false;
   if (f.topics?.length && !(t.topic && f.topics.includes(t.topic))) return false;
@@ -439,7 +441,7 @@ export async function backfillMirrors(tenantId: string): Promise<{ mirrored: num
   const rows = await withTenant(tenantId, async (c) => {
     const r = await c.query(
       `SELECT t.id FROM tickets t
-        WHERE t.status = 'open' AND t.spam_at IS NULL AND t.channel_type IS DISTINCT FROM 'discord'
+        WHERE t.status = 'open' AND t.spam_at IS NULL AND t.channel_type IS DISTINCT FROM 'discord' AND NOT t.outbound_pending
           AND NOT EXISTS (SELECT 1 FROM ticket_mirror m WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id)
         ORDER BY t.updated_at DESC LIMIT $1`,
       [BACKFILL_CAP],
