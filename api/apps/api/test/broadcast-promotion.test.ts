@@ -7,12 +7,13 @@ import {
   parseInboundAddress,
 } from "../src/email.js";
 import { listTickets } from "../src/tickets.js";
+import { ingestInbound } from "../src/ingest.js";
 
-// Lazy-promotion of broadcast replies (0116). A broadcast holds NO ticket at send time; it stamps a
-// signed `+b.<recipientRow>` Reply-To. A recipient's reply carrying that token materializes a ticket
-// via normal contact-threading, then gets tagged with the broadcast it answered — so the conversation
-// is born with its outbound origin instead of arriving context-free. Also proves: a forged `+b.` token
-// routes by base only (no stamp), and first-origin-wins (a later broadcast reply never clobbers).
+// Replies to a broadcast. A broadcast email carries a signed `+b.<recipientRow>` Reply-To.
+// A send opens an `outbound_pending` conversation per recipient (0117), and a reply with the token lands on it and promotes it once.
+// A widget chat or a fresh email from the recipient opens its own ticket.
+// For a send without that conversation, the reply opens a ticket by contact threading and is tagged with the broadcast (0116).
+// A forged token routes by the base address only, and the first broadcast that a ticket answers stays its origin.
 
 const A = "33333333-3333-3333-3333-333333333333"; // TestCo
 
@@ -179,18 +180,45 @@ async function main() {
     check("eager conversation is HIDDEN from the active inbox", !allBefore.some((t) => t.id === eagerTicketId));
     check("eager conversation shows in the Outbound view", outboundBefore.some((t) => t.id === eagerTicketId));
 
+    // A fresh email that doesn't carry the `+b.` token is not a reply to the broadcast, so it opens its own conversation.
+    const e = await handleInboundEmail({
+      messageId: "bcastpromo-eager-fresh", from: eagerEmail, to: ROUTE,
+      subject: "BCASTPROMO another question", body: "BCASTPROMO a separate question",
+    });
+    check("a fresh email does not thread onto the eager conversation", !!e && e.ticketId !== eagerTicketId && e.ticketCreated);
+    // The email's ticket would take the widget chat, so it is deleted before the widget check.
+    if (e && e.ticketId !== eagerTicketId) await superPool.query("DELETE FROM tickets WHERE tenant_id=$1 AND id=$2", [A, e.ticketId]);
+    // Neither does a widget chat.
+    const w = await ingestInbound({
+      tenantId: A, body: "BCASTPROMO my database backup is stuck", authorType: "customer", channelType: "widget",
+      externalChannelId: "bcastpromo-widget-conv", subject: "BCASTPROMO my database backup is stuck",
+      identity: { externalId: "bcastpromo-widget-conv", email: eagerEmail, name: "Eager Lead" }, skipAutoreply: true,
+    });
+    check("a widget chat does not thread onto the eager conversation", w.ticketId !== eagerTicketId && w.ticketCreated && !w.ticketPromoted);
+    await withTenant(A, async (c) => {
+      const t = await c.query("SELECT outbound_pending FROM tickets WHERE id=$1", [eagerTicketId]);
+      check("the eager conversation stays in the Outbound lane", t.rows[0].outbound_pending === true);
+    });
+    if (w.ticketId !== eagerTicketId) await superPool.query("DELETE FROM tickets WHERE tenant_id=$1 AND id=$2", [A, w.ticketId]);
+
     // The recipient replies → routes onto the SAME eager ticket, clears outbound_pending.
     const r = await handleInboundEmail({
       messageId: "bcastpromo-eager-reply", from: eagerEmail, to: broadcastReplyAddress(ROUTE, rcE.rows[0].id as string),
       subject: "Re: BCASTPROMO eager", body: "BCASTPROMO eager reply",
     });
     check("reply routes onto the eager conversation (no new ticket)", r?.ticketId === eagerTicketId && r?.ticketCreated === false);
+    check("the first reply promotes the conversation", r?.ticketPromoted === true);
     const allAfter = await listTickets(A, "all");
     check("after reply the conversation surfaces into the active inbox", allAfter.some((t) => t.id === eagerTicketId));
     await withTenant(A, async (c) => {
       const t = await c.query("SELECT outbound_pending FROM tickets WHERE id=$1", [eagerTicketId]);
       check("reply cleared outbound_pending", t.rows[0].outbound_pending === false);
     });
+    const r2 = await handleInboundEmail({
+      messageId: "bcastpromo-eager-reply-2", from: eagerEmail, to: broadcastReplyAddress(ROUTE, rcE.rows[0].id as string),
+      subject: "Re: BCASTPROMO eager", body: "BCASTPROMO eager second reply",
+    });
+    check("a second reply does not promote it again", r2?.ticketId === eagerTicketId && r2?.ticketPromoted === false);
     await superPool.query("DELETE FROM messages WHERE ticket_id=$1", [eagerTicketId]);
     await superPool.query("DELETE FROM tickets WHERE id=$1", [eagerTicketId]);
     await superPool.query("DELETE FROM contacts WHERE email=$1", [eagerEmail]);
