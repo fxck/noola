@@ -5,7 +5,7 @@ import {
   setMirrorTransportForTests, replaceMirrorBindings, listMirrorBindings,
   evaluateAutoMirror, pushTicketToDiscord, getTicketMirror, mirrorByThread, mirrorUrl,
   matchesMirrorFilter, relayTicketMessage, syncMirrorState,
-  handleMirrorPostMessage, handleMirrorReaction, PROMOTE_EMOJI, cancelPromoteOnUnreact,
+  handleMirrorPostMessage, handleMirrorReaction, handleMirrorUnreaction, PROMOTE_EMOJI, cancelPromoteOnUnreact,
   onConversationSpam, onConversationUnspam,
   flushMirrorSyncs,
 } from "../src/discord-mirror.js";
@@ -172,7 +172,7 @@ async function main() {
   check("replace is upsert (same forum keeps one row)", again.length === 1 && again[0].id === bindings[0].id);
 
   // ── matchesMirrorFilter units ───────────────────────────────────────────────
-  const base = { id: "x", subject: "s", status: "open", priority: "urgent", tags: ["billing"], topic: "bug", team_id: null, channel_type: "email", outbound_pending: false, contact_name: null, contact_email: null };
+  const base = { id: "x", subject: "s", status: "open", priority: "urgent", tags: ["billing"], topic: "bug", team_id: null, channel_type: "email", outbound_pending: false, spam: false, contact_name: null, contact_email: null };
   check("filter: empty matches all", matchesMirrorFilter(base, {}));
   check("filter: priority match", matchesMirrorFilter(base, { priorities: ["urgent"] }));
   check("filter: priority miss", !matchesMirrorFilter(base, { priorities: ["low"] }));
@@ -181,6 +181,7 @@ async function main() {
   check("filter: channel miss", !matchesMirrorFilter(base, { channels: ["widget"] }));
   check("filter: discord-origin never mirrors", !matchesMirrorFilter({ ...base, channel_type: "discord" }, {}));
   check("filter: a broadcast conversation without a reply never mirrors", !matchesMirrorFilter({ ...base, outbound_pending: true }, {}));
+  check("filter: a spam ticket never mirrors", !matchesMirrorFilter({ ...base, spam: true }, {}));
 
   // ── D1: auto-mirror on filter match ────────────────────────────────────────
   const t1 = await mintTicket("auto", "normal");
@@ -889,6 +890,32 @@ async function main() {
     check("👀 assigns to the linked seat (mark bypasses role gate)", assignRes.action === "assign_me" && !assignRes.reason);
     const asg = await withTenant(A, (c) => c.query("SELECT assignee_id FROM tickets WHERE id = $1", [t1]));
     check("assignee persisted", asg.rows[0].assignee_id === seatId);
+
+    // Removing a triage reaction undoes 👀 and 💤. The 🆗 goes once no reaction that triggers an action is left.
+    const unreact = (reactorId: string, emoji: string, held: string[], discordMessageId = thread1) =>
+      handleMirrorUnreaction({ guildId: GUILD, threadId: thread1, discordMessageId, reactorId, emoji, reactorRoleIds: [ROLE], heldEmojis: async () => held });
+    const assignee = async () => (await withTenant(A, (c) => c.query("SELECT assignee_id, snoozed_until FROM tickets WHERE id = $1", [t1]))).rows[0];
+    check("removing 👀 on a mid-thread message is ignored", (await unreact("mirtest-user-bob", "👀", [], "mirtest-dm-1")).reason === "not_starter_message" && (await assignee()).assignee_id === seatId);
+    await unreact("mirtest-user-eve", "👀", ["💤"]);
+    check("removing someone else's 👀 keeps the assignee", (await assignee()).assignee_id === seatId);
+    calls.length = 0;
+    const un = await unreact("mirtest-user-bob", "👀", ["💤"]);
+    await drainDiscordRelay();
+    check("removing 👀 unassigns the reactor", un.action === "assign_me" && !un.reason && (await assignee()).assignee_id === null);
+    check("🆗 stays while 💤 is still on the message", !calls.some((c) => c.fn === "unreact" && c.args[2] === "🆗"));
+    await unreact("mirtest-user-bob", "💤", ["💤"]);
+    check("removing one of two 💤 keeps the snooze", (await assignee()).snoozed_until !== null);
+    await unreact("mirtest-user-bob", "💤", ["👍"]);
+    await drainDiscordRelay();
+    check("removing the last 💤 unsnoozes", (await assignee()).snoozed_until === null);
+    check("🆗 is removed once no triage reaction is left", calls.some((c) => c.fn === "unreact" && c.args[1] === thread1 && c.args[2] === "🆗"));
+    // A click and an unclick before the relay drains deliver only the unclick.
+    calls.length = 0;
+    await handleMirrorReaction({ guildId: GUILD, threadId: thread1, discordMessageId: thread1, reactorId: "mirtest-user-bob", emoji: "👀", reactorRoleIds: [] });
+    await unreact("mirtest-user-bob", "👀", []);
+    await drainDiscordRelay();
+    check("a quick 👀 click and unclick leaves it unassigned and without 🆗",
+      (await assignee()).assignee_id === null && !calls.some((c) => c.fn === "react" && c.args[2] === "🆗") && calls.some((c) => c.fn === "unreact" && c.args[2] === "🆗"));
     await removeAgentChannelIdentity(A, seatId, "discord");
     if (prevMark.rowCount) await upsertAgentChannelIdentity(A, seatId, prevMark.rows[0].external_id as string);
     await sleep(300); // let close-event automations settle before cleanup
@@ -931,8 +958,15 @@ async function main() {
   await sleep(300);
   check("markConversationSpam reflects spam onto Discord (notice + archive)",
     calls.some((c) => c.fn === "postToThread" && String(c.args[1]).includes("Marked as spam")) && archived.get(thread1) === true);
+  const lastTags = () => [...calls].reverse().find((c) => c.fn === "applyTags")?.args[1] as string[] | undefined;
+  check("a spam post gets the spam tag in place of its status", lastTags()?.[0] === "spam");
+  await syncMirrorState(A, t1);
+  check("a sync keeps a spam post archived", archived.get(thread1) === true && lastTags()?.[0] === "spam");
+  calls.length = 0;
   await unmarkConversationSpam(A, t1); // leave the ticket un-hidden for teardown
   await sleep(200);
+  await flushMirrorSyncs();
+  check("a restored post gets its status tag back", await waitFor(() => lastTags()?.[0] === "open"));
 
   // ── binding removal cascades its mirrors ───────────────────────────────────
   await replaceMirrorBindings(A, []);

@@ -171,6 +171,7 @@ interface TicketBrief {
   team_id: string | null;
   channel_type: string;
   outbound_pending: boolean;
+  spam: boolean;
   contact_name: string | null;
   contact_email: string | null;
   contact_external_id: string | null;
@@ -181,7 +182,7 @@ async function loadTicketBrief(tenantId: string, ticketId: string): Promise<Tick
   return withTenant(tenantId, async (c) => {
     const r = await c.query(
       `SELECT t.id, t.subject, t.status, t.priority, t.tags, t.topic, t.team_id, t.channel_type, t.outbound_pending,
-              ct.name AS contact_name, ct.email AS contact_email,
+              t.spam_at IS NOT NULL AS spam, ct.name AS contact_name, ct.email AS contact_email,
               ct.external_id AS contact_external_id, ct.company AS contact_company
          FROM tickets t
          LEFT JOIN contacts ct ON ct.tenant_id = t.tenant_id AND ct.id = t.contact_id
@@ -194,10 +195,10 @@ async function loadTicketBrief(tenantId: string, ticketId: string): Promise<Tick
 
 /** Does the ticket match a binding's filter? Empty/absent facets match everything; a listed facet
  *  requires membership (tags: ANY overlap). Discord-origin tickets never auto-mirror — the team is
- *  already in Discord for those. An `outbound_pending` conversation waits for the customer's reply. */
+ *  already in Discord for those. An `outbound_pending` conversation waits for the customer's reply, and a spam ticket stays hidden. */
 export function matchesMirrorFilter(t: TicketBrief, f: MirrorFilter): boolean {
   if (t.channel_type === "discord") return false;
-  if (t.outbound_pending) return false;
+  if (t.outbound_pending || t.spam) return false;
   if (f.channels?.length && !f.channels.includes(t.channel_type)) return false;
   if (f.priorities?.length && !f.priorities.includes(t.priority)) return false;
   if (f.topics?.length && !(t.topic && f.topics.includes(t.topic))) return false;
@@ -207,9 +208,9 @@ export function matchesMirrorFilter(t: TicketBrief, f: MirrorFilter): boolean {
 }
 
 /** Forum tag names for a ticket's current state: status + priority (a stable, small set that stays
- *  under Discord's 20-tags-per-forum cap). */
-function mirrorTagNames(t: { status: string; priority: string }): string[] {
-  return [t.status, t.priority];
+ *  under Discord's 20-tags-per-forum cap). Spam replaces the status tag. */
+function mirrorTagNames(t: { status: string; priority: string; spam: boolean }): string[] {
+  return [t.spam ? "spam" : t.status, t.priority];
 }
 
 function webBase(): string {
@@ -972,7 +973,7 @@ export async function flushMirrorSyncs(): Promise<void> {
   }
 }
 
-/** Re-apply forum tags from the ticket's current status/priority; archive on closed, unarchive
+/** Re-apply forum tags from the ticket's current status/priority; archive on closed or spam, unarchive
  *  otherwise (D4 lifecycle). Idempotent (no-op edits are skipped by the transport). Prefer
  *  requestMirrorSync() on hot paths — this performs the Discord edits and can wait on rate limits. */
 export async function syncMirrorState(tenantId: string, ticketId: string): Promise<void> {
@@ -984,7 +985,7 @@ export async function syncMirrorState(tenantId: string, ticketId: string): Promi
   if (!t) return;
   const ctx = { tenantId, ticketId, threadId: mirror.post_thread_id };
   const tag = await closeAction("tag", ctx, () => tp.applyTags(mirror.post_thread_id, mirrorTagNames(t)));
-  const archive = await closeAction("archive", ctx, () => tp.setArchived(mirror.post_thread_id, t.status === "closed"));
+  const archive = await closeAction("archive", ctx, () => tp.setArchived(mirror.post_thread_id, t.status === "closed" || t.spam));
   // discord.js fails fast on a long rate limit, so try again once it lifts.
   const retryAfterMs = Math.max(tag.retryAfterMs ?? 0, archive.retryAfterMs ?? 0);
   if (retryAfterMs > 0) requestMirrorSync(tenantId, ticketId, Math.min(retryAfterMs, MAX_SYNC_RETRY_MS));
@@ -1167,12 +1168,14 @@ export async function onConversationSpam(
   const blockNote = opts.blocked ? " The sender was blocked." : "";
   await tp.postToThread(mirror.post_thread_id, `🚫 **Marked as spam**${by} — hidden in Noola.${blockNote}`).catch(() => {});
   const ctx = { tenantId, ticketId, threadId: mirror.post_thread_id };
+  const t = await loadTicketBrief(tenantId, ticketId).catch(() => null);
+  if (t) await closeAction("tag", ctx, () => tp.applyTags(mirror.post_thread_id, mirrorTagNames(t)));
   const { missingPerms } = await closeAction("archive", ctx, () => tp.setArchived(mirror.post_thread_id, true));
   if (missingPerms) await tp.postToThread(mirror.post_thread_id, MANAGE_POSTS_HINT).catch(() => {});
 }
 
 /** Reverse of onConversationSpam: a conversation restored from spam reopens its mirror post — un-archive
- *  it and post a "restored" notice, so the team sees it back in the forum. Best-effort. */
+ *  it and post a "restored" notice, so the team sees it back in the forum. The sync then puts the status tag back. Best-effort. */
 export async function onConversationUnspam(tenantId: string, ticketId: string): Promise<void> {
   const mirror = await getTicketMirror(tenantId, ticketId).catch(() => null);
   if (!mirror) return;
@@ -1181,6 +1184,7 @@ export async function onConversationUnspam(tenantId: string, ticketId: string): 
   const ctx = { tenantId, ticketId, threadId: mirror.post_thread_id };
   await closeAction("archive", ctx, () => tp.setArchived(mirror.post_thread_id, false));
   await tp.postToThread(mirror.post_thread_id, "♻️ **Restored from spam** — back in Noola.").catch(() => {});
+  requestMirrorSync(tenantId, ticketId);
 }
 
 // ── D3: forum post → ticket (note by default, 📤 promotes to reply) ───────────
@@ -1277,6 +1281,25 @@ export interface MirrorReaction {
   reactorRoleIds?: string[];
 }
 
+/** A removed reaction. `heldEmojis` reads the emoji that people still have on the message, which costs a Discord call. */
+export interface MirrorUnreaction extends MirrorReaction {
+  heldEmojis: () => Promise<string[]>;
+}
+
+/** Marked teammates pass regardless of Discord roles. Everyone else needs the binding's responder role, when it has one. */
+async function reactorGate(
+  mirror: MirrorRef,
+  binding: MirrorBinding | null,
+  r: MirrorReaction,
+): Promise<{ allowed: boolean; agentId: string | null }> {
+  const agentId = await resolveTeammate(mirror.tenant_id, r.reactorId);
+  if (binding?.responder_role_id && !agentId) {
+    const roles = r.reactorRoleIds ?? (await transport()?.memberRoleIds(r.guildId, r.reactorId).catch(() => [])) ?? [];
+    if (!roles.includes(binding.responder_role_id)) return { allowed: false, agentId };
+  }
+  return { allowed: true, agentId };
+}
+
 /**
  * A reaction in a mirror post is a TRIAGE surface (the Slack-reaction-triage model, shared map):
  *  - 📤 (reserved) promotes a responder's message to a customer reply — exactly once
@@ -1297,13 +1320,9 @@ export async function handleMirrorReaction(
   const mirror = await mirrorByThread(r.threadId);
   if (!mirror) return { promoted: false, reason: "not_mirror" };
   const binding = mirror.binding_id ? await loadBinding(mirror.binding_id) : null;
-
-  // Marked teammates pass the gate regardless of Discord roles; resolved once, reused by assign-me.
-  const agentId = await resolveTeammate(mirror.tenant_id, r.reactorId);
-  if (binding?.responder_role_id && !agentId) {
-    const roles = r.reactorRoleIds ?? (await transport()?.memberRoleIds(r.guildId, r.reactorId).catch(() => [])) ?? [];
-    if (!roles.includes(binding.responder_role_id)) return { promoted: false, reason: "not_responder" };
-  }
+  const gate = await reactorGate(mirror, binding, r);
+  if (!gate.allowed) return { promoted: false, reason: "not_responder" };
+  const agentId = gate.agentId;
 
   if (canonicalEmojiName(r.emoji) !== "outbox_tray") {
     // Triage (close/reopen/snooze/assign/spam) acts on the WHOLE ticket, so only honor it on the post's
@@ -1729,8 +1748,8 @@ async function applyMirrorTriage(
     case "spam":
       // 🚫 from the mirror = the same "Mark as spam" as the web: hide the ticket, block the sender,
       // drop the lead (defaults on). Reversible from the web Spam view. Attributed to the reactor.
-      // markConversationSpam already posts the spam notice + archives THIS post — so return early
-      // rather than fall through to syncMirrorState, which would un-archive it (spam ≠ status=closed).
+      // markConversationSpam already posts the spam notice, tags and archives THIS post, so a sync
+      // from here would only repeat those edits.
       // Ack FIRST: markConversationSpam archives this post, and Discord refuses reactions on an archived
       // thread (the old order silently lost the 🆗).
       await enqueueTriageAck(mirror, r.discordMessageId);
@@ -1752,15 +1771,61 @@ async function applyMirrorTriage(
   return { promoted: false, action };
 }
 
-/** Durably add the bot's 🆗 acknowledgment to a triaged message. Re-applies on every triage (a
- *  finished ack row is reset to pending) — adding a reaction that's already there is a Discord no-op. */
-async function enqueueTriageAck(mirror: MirrorRef, discordMessageId: string): Promise<void> {
+/** Durably add the bot's 🆗 acknowledgment to a triaged message, or take it off. Re-applies on every
+ *  triage (a finished ack row is reset to pending) — adding a reaction that's already there is a Discord no-op. */
+async function enqueueTriageAck(mirror: MirrorRef, discordMessageId: string, on = true): Promise<void> {
+  // A pending row for the opposite change is marked as delivered, so a quick click and unclick can't deliver out of order.
+  await relayPool
+    .query(
+      `UPDATE discord_relay_outbox SET status = 'delivered', delivered_at = now(), last_error = 'superseded', updated_at = now()
+        WHERE dedupe_key = $1 AND status = 'pending'`,
+      [`${on ? "unreact" : "react"}:${discordMessageId}:${TRIAGED_EMOJI}`],
+    )
+    .catch(() => {});
   await enqueueRelay(
     "react",
     mirror.tenant_id,
     mirror.ticket_id,
-    `react:${discordMessageId}:${TRIAGED_EMOJI}`,
-    { threadId: mirror.post_thread_id, discordMessageId, emoji: TRIAGED_EMOJI },
+    `${on ? "react" : "unreact"}:${discordMessageId}:${TRIAGED_EMOJI}`,
+    { threadId: mirror.post_thread_id, discordMessageId, emoji: TRIAGED_EMOJI, ...(on ? {} : { remove: true }) },
     { reapply: true },
   );
+}
+
+/**
+ * Undoes a triage reaction that someone removed from the post's starter message.
+ * Removing 👀 unassigns the reactor if they still hold the ticket, and removing the last 💤 unsnoozes it.
+ * Other actions stay one-way. The bot removes its 🆗 once nobody has a reaction that triggers an action.
+ */
+export async function handleMirrorUnreaction(r: MirrorUnreaction): Promise<{ action?: string; reason?: string; undone?: boolean }> {
+  const mirror = await mirrorByThread(r.threadId);
+  if (!mirror) return { reason: "not_mirror" };
+  if (r.discordMessageId !== mirror.post_thread_id) return { reason: "not_starter_message" };
+  const map = await getReactionMap(mirror.tenant_id);
+  const action = map[canonicalEmojiName(r.emoji)];
+  if (!action) return { reason: "unmapped_emoji" };
+  const binding = mirror.binding_id ? await loadBinding(mirror.binding_id) : null;
+  const gate = await reactorGate(mirror, binding, r);
+  if (!gate.allowed) return { reason: "not_responder" };
+
+  const { tenant_id: tenantId, ticket_id: ticketId } = mirror;
+  let changed = false;
+  if (action === "assign_me" && gate.agentId) {
+    changed = await withTenant(tenantId, async (c) =>
+      ((await c.query("UPDATE tickets SET assignee_id = NULL, updated_at = now() WHERE id = $1 AND assignee_id = $2", [ticketId, gate.agentId])).rowCount ?? 0) > 0,
+    );
+  }
+  // If Discord can't say which reactions are left, the snooze and the 🆗 stay.
+  const held = await r.heldEmojis().catch(() => null);
+  if (held) {
+    const heldActions = new Set(held.map((e) => map[canonicalEmojiName(e)]).filter(Boolean));
+    if (action === "snooze" && !heldActions.has("snooze")) {
+      changed = await withTenant(tenantId, async (c) =>
+        ((await c.query("UPDATE tickets SET snoozed_until = NULL, updated_at = now() WHERE id = $1 AND snoozed_until IS NOT NULL", [ticketId])).rowCount ?? 0) > 0,
+      );
+    }
+    if (!heldActions.size) await enqueueTriageAck(mirror, r.discordMessageId, false);
+  }
+  if (changed) requestMirrorSync(tenantId, ticketId);
+  return { action, undone: changed };
 }
