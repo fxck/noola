@@ -358,10 +358,9 @@ export async function handleInboundEmail(
     const exists = await withTenant(tenantId, async (c) => {
       const r = await c.query("SELECT status FROM tickets WHERE id = $1", [routeTicketId]);
       if (!r.rowCount) return false;
-      // Reopen if it closed meanwhile AND clear outbound_pending — the recipient's reply is exactly
-      // what promotes an eager broadcast conversation out of the Outbound lane into the active inbox.
+      // Reopen if it closed meanwhile. Ingest clears outbound_pending, because it reads the flag to tell that the reply promotes the ticket.
       await c.query(
-        "UPDATE tickets SET status = CASE WHEN status <> 'open' THEN 'open' ELSE status END, outbound_pending = false, updated_at = now() WHERE id = $1",
+        "UPDATE tickets SET status = CASE WHEN status <> 'open' THEN 'open' ELSE status END, updated_at = now() WHERE id = $1",
         [routeTicketId],
       );
       return true;
