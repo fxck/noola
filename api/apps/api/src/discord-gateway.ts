@@ -244,6 +244,30 @@ export function buildMirrorTransport(client: Client): MirrorTransport {
     });
     return ch && "isThread" in ch && (ch as ThreadChannel).isThread() ? (ch as ThreadChannel) : null;
   };
+  // Discord refuses a reaction change in an archived thread with 50083, so the thread is unarchived for the one call.
+  // Error codes in `done` count as success.
+  const onActiveThread = async (threadId: string, call: () => Promise<unknown>, done: number[] = []): Promise<boolean> => {
+    const settled = async (): Promise<boolean | "archived"> => {
+      try {
+        await call();
+        return true;
+      } catch (e) {
+        const code = (e as { code?: number }).code;
+        if (code === 50083) return "archived";
+        return code !== undefined && done.includes(code);
+      }
+    };
+    const first = await settled();
+    if (first !== "archived") return first;
+    const t = await thread(threadId);
+    if (!t) return false;
+    await t.setArchived(false).catch(() => {});
+    try {
+      return (await settled()) === true;
+    } finally {
+      await t.setArchived(true).catch(() => {});
+    }
+  };
   return {
     async listForums(guildId) {
       const guild = await withTimeout(client.guilds.fetch(guildId)).catch(() => null);
@@ -432,36 +456,11 @@ export function buildMirrorTransport(client: Client): MirrorTransport {
       // before reacting — two extra round-trips that queue behind anything else on that channel, which is
       // how the ✅/🆗 confirmation ended up missing. Adding a reaction that's already there is a no-op on
       // Discord's side, so retries are safe. Report the ACTUAL outcome so the relay drainer can retry.
-      const put = () => client.rest.put(Routes.channelMessageOwnReaction(threadId, messageId, encodeURIComponent(emoji)));
-      try {
-        await put();
-        return true;
-      } catch (e) {
-        // 50083: the thread was archived (e.g. a ✅ close archived the post before the confirmation
-        // landed). Reacting needs it active — unarchive, react, then put it back.
-        if ((e as { code?: number }).code !== 50083) return false;
-        const t = await thread(threadId);
-        if (!t) return false;
-        await t.setArchived(false).catch(() => {});
-        try {
-          await put();
-          return true;
-        } catch {
-          return false;
-        } finally {
-          await t.setArchived(true).catch(() => {});
-        }
-      }
+      return onActiveThread(threadId, () => client.rest.put(Routes.channelMessageOwnReaction(threadId, messageId, encodeURIComponent(emoji))));
     },
     async unreact(threadId, messageId, emoji) {
-      try {
-        await client.rest.delete(Routes.channelMessageOwnReaction(threadId, messageId, encodeURIComponent(emoji)));
-        return true;
-      } catch (e) {
-        // 10008 Unknown Message, 10014 Unknown Emoji: nothing is left to remove.
-        const code = (e as { code?: number }).code;
-        return code === 10008 || code === 10014;
-      }
+      // 10008 Unknown Message, 10014 Unknown Emoji: nothing is left to remove.
+      return onActiveThread(threadId, () => client.rest.delete(Routes.channelMessageOwnReaction(threadId, messageId, encodeURIComponent(emoji))), [10008, 10014]);
     },
     async memberRoleIds(guildId, userId) {
       const guild = await client.guilds.fetch(guildId).catch(() => null);
@@ -1156,52 +1155,73 @@ function openBot(botId: string, token: string, scope: "shared" | "tenant", tenan
   // no-op instantly on the ticket_mirror lookup.
   client.on(Events.MessageReactionRemove, async (reaction, user) => {
     if (!isDiscordEventLeader()) return; // one api process acts on gateway events (see discord-leader.ts)
-    try {
-      if (user.bot) return;
-      const { cancelPromoteOnUnreact } = await import("./discord-mirror.js");
-      // A 📤 that another teammate still has on the message keeps the send.
-      const left = reaction.partial ? await reaction.fetch().then((r) => r.count ?? 0, () => 0) : reaction.count ?? 0;
-      await cancelPromoteOnUnreact(reaction.message.id, reaction.emoji.name ?? "", left);
-    } catch (err) {
-      log.error({ err }, "discord MessageReactionRemove failed");
-    }
+    // Add and remove of one reaction run in order, so a quick click and unclick ends unassigned.
+    await inMessageOrder(reaction.message.id, async () => {
+      try {
+        if (user.bot) return;
+        const { cancelPromoteOnUnreact, handleMirrorUnreaction } = await import("./discord-mirror.js");
+        // A 📤 that another teammate still has on the message keeps the send.
+        const left = reaction.partial ? await reaction.fetch().then((r) => r.count ?? 0, () => 0) : reaction.count ?? 0;
+        await cancelPromoteOnUnreact(reaction.message.id, reaction.emoji.name ?? "", left);
+
+        const msg = reaction.message;
+        if (!msg.guildId) return;
+        const res = await handleMirrorUnreaction({
+          guildId: msg.guildId,
+          threadId: msg.channelId,
+          discordMessageId: msg.id,
+          reactorId: user.id,
+          emoji: reaction.emoji.name ?? "",
+          // The bot's own 🆗 doesn't count as a reaction that someone still has.
+          heldEmojis: async () => {
+            const full = msg.partial ? await msg.fetch() : msg;
+            return [...full.reactions.cache.values()].filter((x) => (x.count ?? 0) - (x.me ? 1 : 0) > 0).map((x) => x.emoji.name ?? "");
+          },
+        });
+        if (res.undone) log.info(`discord-mirror: reaction triage '${res.action}' undone`);
+      } catch (err) {
+        log.error({ err }, "discord MessageReactionRemove failed");
+      }
+    });
   });
 
   client.on(Events.MessageReactionAdd, async (reaction, user) => {
     if (!isDiscordEventLeader()) return; // one api process acts on gateway events (see discord-leader.ts)
-    try {
-      if (user.bot) return;
-      const full = reaction.partial ? await reaction.fetch().catch(() => null) : reaction;
-      if (!full || !full.message.guildId) return;
-      const { handleMirrorReaction } = await import("./discord-mirror.js");
-      const res = await handleMirrorReaction({
-        guildId: full.message.guildId,
-        threadId: full.message.channelId,
-        discordMessageId: full.message.id,
-        reactorId: user.id,
-        emoji: full.emoji.name ?? "",
-      });
-      if (res.reason === "not_mirror") {
-        // Not an ops-mirror post — a close-mapped reaction (✅) by a marked teammate on a Discord-native
-        // (intake) support thread resolves that ticket. No-op for everything else.
-        const { handleIntakeReaction } = await import("./discord.js");
-        const ir = await handleIntakeReaction({
+    await inMessageOrder(reaction.message.id, async () => {
+      try {
+        if (user.bot) return;
+        const full = reaction.partial ? await reaction.fetch().catch(() => null) : reaction;
+        if (!full || !full.message.guildId) return;
+        const { handleMirrorReaction } = await import("./discord-mirror.js");
+        const res = await handleMirrorReaction({
           guildId: full.message.guildId,
           threadId: full.message.channelId,
+          discordMessageId: full.message.id,
           reactorId: user.id,
           emoji: full.emoji.name ?? "",
         });
-        if (ir.closed) log.info(`discord: intake thread ${full.message.channelId} closed via reaction`);
-        return;
+        if (res.reason === "not_mirror") {
+          // Not an ops-mirror post — a close-mapped reaction (✅) by a marked teammate on a Discord-native
+          // (intake) support thread resolves that ticket. No-op for everything else.
+          const { handleIntakeReaction } = await import("./discord.js");
+          const ir = await handleIntakeReaction({
+            guildId: full.message.guildId,
+            threadId: full.message.channelId,
+            reactorId: user.id,
+            emoji: full.emoji.name ?? "",
+          });
+          if (ir.closed) log.info(`discord: intake thread ${full.message.channelId} closed via reaction`);
+          return;
+        }
+        if (res.promoted) log.info(`discord-mirror: message ${full.message.id} promoted to reply`);
+        else if (res.reason === "scheduled") log.info(`discord-mirror: message ${full.message.id} held for the send delay`);
+        else if (res.action && !res.reason) log.info(`discord-mirror: reaction triage '${res.action}' applied`);
+        else if (res.reason && res.reason !== "not_mirror" && res.reason !== "unmapped_emoji")
+          log.info(`discord-mirror: reaction refused (${res.reason})`);
+      } catch (err) {
+        log.error({ err }, "discord-mirror reaction failed");
       }
-      if (res.promoted) log.info(`discord-mirror: message ${full.message.id} promoted to reply`);
-      else if (res.reason === "scheduled") log.info(`discord-mirror: message ${full.message.id} held for the send delay`);
-      else if (res.action && !res.reason) log.info(`discord-mirror: reaction triage '${res.action}' applied`);
-      else if (res.reason && res.reason !== "not_mirror" && res.reason !== "unmapped_emoji")
-        log.info(`discord-mirror: reaction refused (${res.reason})`);
-    } catch (err) {
-      log.error({ err }, "discord-mirror reaction failed");
-    }
+    });
   });
 
   // Phase 5: route slash-command + button interactions to the on-demand handlers.
